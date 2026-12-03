@@ -11,7 +11,7 @@
   <img alt="Allure" src="https://img.shields.io/badge/report-Allure-00a8a8">
 </p>
 
-> 📊 **测试报告**：本地 `allure-report/`（`allure open allure-report`）
+> 📊 **测试报告**：在线（配置 GitHub Pages 后）<https://aaashanfeng.github.io/ruoyi/>　|　本地：双击 `docs/index.html`，或 `allure open allure-report`
 >
 > 📋 **测试用例**：完整用例见 [`若依用例.xlsx`](./若依用例.xlsx)　|　代表性用例在线浏览见 [`docs/test-cases.md`](./docs/test-cases.md)　|　手工测试总结见 [`docs/manual-api-testing.md`](./docs/manual-api-testing.md)
 
@@ -76,6 +76,7 @@
 ├── testcases/                # 63 条用例（按业务模块拆分，见第三节）
 ├── docs/test-cases.md        # 代表性接口用例展示（源自 Excel，GitHub 网页可直接阅读）
 ├── docs/manual-api-testing.md # 手工接口测试总结（范围/方法/工具/代表缺陷/与自动化关系）
+├── docs/index.html           # Allure 单文件在线报告（GitHub Pages 发布源，随本地重跑手动更新）
 ├── allure-results/           # pytest 运行产物（不入库）
 ├── allure-report/            # Allure HTML 报告（不入库）
 ├── 若依用例.xlsx             # 完整用例库（原始输入）
@@ -186,6 +187,23 @@ pytest                                              # 自动生成 ./allure-resu
 allure generate allure-results -o allure-report --clean
 allure open allure-report                           # 或： allure serve allure-results
 ```
+
+### 发布为在线报告（GitHub Pages · 静态 docs 目录）
+
+采用与参考项目一致的**静态单文件**方案：不用 GitHub Actions、不配 Self-hosted Runner，本机生成后提交 `docs/index.html` 即可。报告为自包含单文件（JS/CSS/数据全部内联），本地双击与在线托管都能打开。
+
+1. 本机执行用例生成结果：`pytest`；
+2. 用 `--single-file` 生成自包含报告到 `docs/`：
+   ```bash
+   allure.cmd generate ./allure-results -o ./docs --single-file
+   ```
+   > **不加 `--clean`**：否则会清空 `docs/` 内的 `test-cases.md`、`manual-api-testing.md`、`screenshots/` 等文档。
+   > Windows PowerShell 若报 `allure.ps1` 被执行策略拦截，改用 `allure.cmd`（或直接在 cmd.exe 里运行 `allure`）。
+3. 提交并推送 `docs/index.html`；
+4. 仓库 **Settings → Pages → Source 选 `Deploy from a branch`，Branch 选 `main`、Folder 选 `/docs` → Save**（GitHub Pages 支持用默认分支的 `docs` 文件夹作为发布源）；
+5. 访问 <https://aaashanfeng.github.io/ruoyi/>。
+
+> ⚠️ 在线报告是**静态快照**：只有在本机重新执行 `pytest`、重新生成 `docs/index.html` 并提交推送后，线上内容才会更新；它不会自动反映最新一次运行，也不保证已部署（需先完成上述 Pages 设置）。
 
 ### 报告预览
 
