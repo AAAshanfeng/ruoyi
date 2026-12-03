@@ -5,9 +5,9 @@
 而不能只看 HTTP 状态码。
 
 实现要点：
-  - 使用 requests.Session() 复用 TCP 连接（keep-alive），减少握手开销。
-  - 每次请求把 HTTP 状态码、响应头、响应体预览等非敏感元信息附加到返回结果的
-    `_http` 字段，并保留 last_response，便于定位异常（业务断言仍只读 code 等字段）。
+  - 使用 requests.Session() 复用 TCP 连接（keep-alive）；
+  - get / post / put / delete 四个方法各自直接调用 requests 对应动词，直观好懂；
+  - 断言辅助为普通函数（assert_ok / assert_biz_error / assert_unauthorized）。
 """
 import requests
 
@@ -17,70 +17,65 @@ class RuoYiClient:
     def __init__(self, base_url, timeout=15):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
-        self.token = None  # 由 Token fixture 注入
+        self.token = None  # 由 conftest 的 client fixture 注入
         self.session = requests.Session()  # 连接复用
         self.last_response = None  # 最近一次原始 Response，便于调试
 
-    # ---------------- 底层请求 ----------------
-    def request(self, method, path, params=None, json=None, headers=None,
-                with_token=True):
-        url = f"{self.base_url}{path}"
+    def _url(self, path):
+        return f"{self.base_url}{path}"
+
+    def _headers(self, headers, with_token):
+        """组装请求头：需要时自动带上 Bearer Token。"""
         h = dict(headers) if headers else {}
         if with_token and self.token and "Authorization" not in h:
             h["Authorization"] = f"Bearer {self.token}"
+        return h
 
-        resp = self.session.request(
-            method=method,
-            url=url,
-            params=params,
-            json=json,
-            headers=h,
-            timeout=self.timeout,
-        )
+    def _parse(self, resp):
+        """解析响应为业务字典；非 JSON 时给出可定位的错误信息。"""
         self.last_response = resp
-        return self._parse(resp, method, path)
-
-    def _parse(self, resp, method, path):
-        """解析响应为业务字典，并附加 HTTP 元信息用于定位异常。"""
-        http_meta = {
-            "status": resp.status_code,
-            "url": resp.url,
-            "headers": dict(resp.headers),
-            "elapsed_ms": round(resp.elapsed.total_seconds() * 1000, 1) if resp.elapsed else None,
-            "body": resp.text[:1000],
-        }
         try:
             body = resp.json()
         except ValueError:
-            # 非 JSON 响应：HTTP 层错误优先抛出，其余给出可定位的断言错误
             if resp.status_code >= 400:
                 resp.raise_for_status()
             raise AssertionError(
-                f"接口未返回 JSON: {method} {path} HTTP={resp.status_code} "
-                f"响应体={resp.text[:200]}"
+                f"接口未返回 JSON: HTTP={resp.status_code} 响应体={resp.text[:200]}"
             )
         if not isinstance(body, dict):
             body = {"data": body}
-        body["_http"] = http_meta
         return body
 
+    # ---------------- 四个基本请求方法 ----------------
     def get(self, path, params=None, headers=None, with_token=True):
-        return self.request("GET", path, params=params, headers=headers, with_token=with_token)
+        resp = self.session.get(self._url(path), params=params,
+                                headers=self._headers(headers, with_token),
+                                timeout=self.timeout)
+        return self._parse(resp)
 
     def post(self, path, json=None, params=None, headers=None, with_token=True):
-        return self.request("POST", path, params=params, json=json, headers=headers, with_token=with_token)
+        resp = self.session.post(self._url(path), json=json, params=params,
+                                 headers=self._headers(headers, with_token),
+                                 timeout=self.timeout)
+        return self._parse(resp)
 
     def put(self, path, json=None, params=None, headers=None, with_token=True):
-        return self.request("PUT", path, params=params, json=json, headers=headers, with_token=with_token)
+        resp = self.session.put(self._url(path), json=json, params=params,
+                                headers=self._headers(headers, with_token),
+                                timeout=self.timeout)
+        return self._parse(resp)
 
     def delete(self, path, json=None, headers=None, with_token=True):
-        return self.request("DELETE", path, json=json, headers=headers, with_token=with_token)
+        resp = self.session.delete(self._url(path), json=json,
+                                   headers=self._headers(headers, with_token),
+                                   timeout=self.timeout)
+        return self._parse(resp)
 
     def close(self):
         self.session.close()
 
 
-# ---------------- 断言辅助 ----------------
+# ---------------- 断言辅助（普通函数） ----------------
 def assert_ok(result, msg_prefix=""):
     """断言业务成功（code==200）。"""
     assert result.get("code") == 200, f"{msg_prefix}预期 code=200，实际: {result}"
@@ -101,7 +96,7 @@ def assert_unauthorized(result, path_contains=None, msg_prefix=""):
     """断言未认证（code==401）。
 
     若依 401 响应 msg 形如：“请求访问:/system/user/list，认证失败，无法访问系统资源”。
-    当传入 path_contains 时，校验该请求路径确实出现在认证失败提示中（参数实际参与断言）。
+    传入 path_contains 时，校验该请求路径确实出现在提示中（参数真正参与断言）。
     """
     assert result.get("code") == 401, f"{msg_prefix}预期 code=401，实际: {result}"
     msg = result.get("msg", "")

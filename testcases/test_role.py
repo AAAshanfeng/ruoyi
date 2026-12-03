@@ -5,19 +5,14 @@
 数据权限回查通过 /system/role/{id} 的 dataScope 校验。
 """
 from core.client import assert_ok
+from utils.tree import walk
 
 
 def _leaf_menu_ids(menu_api, n=2):
     """从菜单树中取若干叶子菜单（menuType=C）ID，用于菜单权限校验。"""
-    flat = []
-
-    def walk(nodes):
-        for x in nodes or []:
-            flat.append(x)
-            walk(x.get("children"))
-
-    walk(menu_api.list().get("data", []))
-    return [m["menuId"] for m in flat if m.get("menuType") == "C"][:n]
+    flat = walk(menu_api.list().get("data", []))
+    leafs = [m["menuId"] for m in flat if m.get("menuType") == "C"]
+    return leafs[:n]
 
 
 def _find_role_id(role_api, name):

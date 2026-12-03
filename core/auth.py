@@ -17,13 +17,10 @@ import requests
 class TokenProvider:
 
     def __init__(self, config):
-        env = config["env"]
-        self.base_url = env["base_url"].rstrip("/")
-        self.timeout = env.get("timeout", 15)
-
-        auth = config["auth"]
-        self.username = auth["username"]
-        self.password = auth["password"]
+        self.base_url = config["env"]["base_url"].rstrip("/")
+        self.timeout = config["env"].get("timeout", 15)
+        self.username = config["auth"]["username"]
+        self.password = config["auth"]["password"]
 
         rc = config["redis"]
         self.key_prefix = rc.get("captcha_key_prefix", "captcha_codes:")
@@ -37,47 +34,45 @@ class TokenProvider:
         )
 
     def _get_captcha(self):
+        """取验证码，返回 (uuid, captchaEnabled)。"""
         data = requests.get(f"{self.base_url}/captchaImage", timeout=self.timeout).json()
         return data.get("uuid"), data.get("captchaEnabled", True)
 
     def _read_code(self, uuid):
+        """从 Redis 读该 uuid 的验证码答案；若依存的是 JSON 字符串（如 '"3"'），需去引号。"""
         raw = self.redis.get(f"{self.key_prefix}{uuid}")
         if raw is None:
             return None
-        # 若依使用 JSON 序列化字符串，值形如 '"3"'，需去引号
         try:
             return json.loads(raw)
         except (ValueError, TypeError):
             return raw
 
+    def _post_login(self, code=None, uuid=None):
+        """调 /login 并返回业务响应字典。"""
+        payload = {"username": self.username, "password": self.password}
+        if code is not None:
+            payload["code"] = code
+            payload["uuid"] = uuid
+        resp = requests.post(f"{self.base_url}/login", json=payload, timeout=self.timeout)
+        return resp.json()
+
     def login(self, max_retry=5):
-        last = None
+        """登录成功返回 token；最多重试 max_retry 次（应对 Redis 偶发读不到答案）。"""
+        last_error = None
         for _ in range(max_retry):
             uuid, enabled = self._get_captcha()
             if not enabled:
-                # 环境已关闭验证码，直接登录
-                resp = requests.post(
-                    f"{self.base_url}/login",
-                    json={"username": self.username, "password": self.password},
-                    timeout=self.timeout,
-                ).json()
+                # 环境已关闭验证码：不带 code/uuid 直接登录
+                resp = self._post_login()
             else:
                 code = self._read_code(uuid)
                 if code is None:
-                    last = "Redis 未取到验证码答案"
+                    last_error = "Redis 未取到验证码答案"
                     continue
-                resp = requests.post(
-                    f"{self.base_url}/login",
-                    json={
-                        "username": self.username,
-                        "password": self.password,
-                        "code": code,
-                        "uuid": uuid,
-                    },
-                    timeout=self.timeout,
-                ).json()
+                resp = self._post_login(code, uuid)
 
             if resp.get("code") == 200 and resp.get("token"):
                 return resp["token"]
-            last = resp.get("msg")
-        raise RuntimeError(f"登录失败（重试 {max_retry} 次）：{last}")
+            last_error = resp.get("msg")
+        raise RuntimeError(f"登录失败（重试 {max_retry} 次）：{last_error}")

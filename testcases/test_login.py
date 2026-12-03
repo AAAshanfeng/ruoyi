@@ -84,12 +84,13 @@ def test_LOGIN_001(login_client):
 def test_LOGIN_002(login_client):
     """密码错误：登录失败（code=500、无 token），并提示用户名或密码错误。"""
     uuid, enabled = login_client.fetch_captcha()
-    kwargs = {}
+    bad_pwd = "wrong_pwd_" + str(uuid)
     if enabled:
         code = login_client.read_code(uuid)
         assert code is not None, "未能从 Redis 读取到验证码答案，环境可能异常"
-        kwargs = {"code": code, "uuid": uuid}
-    res = login_client.login(login_client.username, "wrong_pwd_" + str(uuid), **kwargs)
+        res = login_client.login(login_client.username, bad_pwd, code=code, uuid=uuid)
+    else:
+        res = login_client.login(login_client.username, bad_pwd)
     assert res.get("code") == 500, f"错误密码应登录失败，实际: {res}"
     assert not res.get("token"), f"错误密码不应返回 token，实际: {res}"
     assert "密码" in res.get("msg", "") or "用户" in res.get("msg", ""), (

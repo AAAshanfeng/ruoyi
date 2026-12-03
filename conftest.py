@@ -6,11 +6,8 @@
   - 提供“数据工厂”fixture：运行时创建独立测试数据，用例结束后自动清理，
     保证用例数据互不污染、可重复执行。
 
-Allure 报告功能由 allure-pytest 插件 + pytest.ini 的 --alluredir 提供，
-用例结果（含 xfail）自动进入报告，无需在 fixture 中手动打标。
+Allure 报告由 allure-pytest 插件 + pytest.ini 的 --alluredir 自动生成，无需手动打标。
 """
-import itertools
-import threading
 import time
 
 import pytest
@@ -27,9 +24,10 @@ from apis.dict_api import DictApi
 from apis.notice_api import NoticeApi
 from utils.tree import find_by
 
-_lock = threading.Lock()
-_counter = itertools.count(1)
-_START = int(time.time())  # 会话起始时间戳，配合自增序号保证数据命名唯一
+# 用例执行序号（pytest 顺序执行，普通列表计数即可，无需加锁）
+_seq = [0]
+# 会话起始时间戳，配合序号保证测试数据命名唯一
+_start = int(time.time())
 
 
 # ---------------- 基础客户端 / Token ----------------
@@ -52,9 +50,8 @@ def anon_client():
 @pytest.fixture
 def suffix():
     """每个用例唯一后缀，保证测试数据命名独立、互不冲突。"""
-    with _lock:
-        n = next(_counter)
-    return f"{_START}{n:03d}"
+    _seq[0] += 1
+    return f"{_start}{_seq[0]:03d}"
 
 
 # ---------------- 接口对象 ----------------
@@ -93,135 +90,159 @@ def notice_api(client):
     return NoticeApi(client)
 
 
-# ---------------- 清理机制 ----------------
-def _exec_cleanup(items, context):
-    """按登记顺序【逆序】执行清理动作并校验删除接口业务返回码。
+# ---------------- 测试数据清理 ----------------
+def _run_cleanup(tasks, context):
+    """执行清理任务，失败必须明确报告，绝不静默忽略。
 
-    items: [(desc, callable), ...] 或 [(desc, callable, exists_fn), ...]。
-      - callable 返回接口结果 dict（或 None / [dict, ...]）；
-      - exists_fn（可选）返回该数据当前是否仍存在。
-    不用 try/except: pass 静默吞异常：
-      - 动作抛异常 → 记为清理错误；
-      - 删除返回 code 非 200 → 先复查目标是否仍存在：
-          * 已不存在（如用例正文已主动删除同一记录）→ 视为无需清理，不算失败；
-          * 仍存在 → 记为清理错误（真实残留风险）。
-    存在错误时抛出 RuntimeError 明确报告，避免残留数据被忽略。
+    tasks: [(描述, 删除函数, 存在检查函数或 None), ...]，按登记的【逆序】执行
+    （后创建的数据先删除，避免外键/层级依赖导致删不掉）。
+
+    - 删除函数抛异常 → 记为清理错误（继续清剩余数据，最后一起上报）；
+    - 删除返回 code 非 200 → 用存在检查函数复查记录是否还在：
+        * 已不存在（用例正文已主动删过同一条数据）→ 无需处理，不算失败；
+        * 仍然存在 → 记为清理错误（真实残留风险）。
+    有错误时抛 RuntimeError，明确指出哪个数据没清掉、环境有残留。
     """
     errors = []
-    for item in reversed(items):
-        desc, fn = item[0], item[1]
-        exists = item[2] if len(item) > 2 else None
+    for desc, delete_fn, exists_fn in reversed(tasks):
         try:
-            res = fn()
-        except Exception as exc:  # 收集所有清理错误后统一上报，不掩盖失败
+            result = delete_fn()
+        except Exception as exc:
             errors.append(f"{desc}: 清理调用异常 {exc!r}")
             continue
-        results = res if isinstance(res, (list, tuple)) else [res]
+        # 删除函数也可以返回结果列表（一次清理多条数据）
+        results = result if isinstance(result, list) else [result]
         for r in results:
             if isinstance(r, dict) and r.get("code") not in (200, None):
-                # 删除返回非 200：若目标其实已不存在（用例已删），不当作残留
-                if exists is not None and not exists():
-                    continue
-                errors.append(f"{desc}: 删除返回 code={r.get('code')} msg={r.get('msg')}")
+                if exists_fn is None or exists_fn():
+                    errors.append(f"{desc}: 删除返回 code={r.get('code')} msg={r.get('msg')}")
     if errors:
         raise RuntimeError(
             f"测试数据清理失败（{context}），环境可能存在残留：\n  " + "\n  ".join(errors)
         )
 
 
-def _items(created, delete_fn, exists_fn, label):
-    """把工厂记录的 [(记录id, 唯一键), ...] 统一转成清理任务列表。
+def _cleanup_tasks(created, delete_fn, exists_fn, label):
+    """把数据工厂记录的 [(记录id, 唯一名), ...] 转成 _run_cleanup 用的任务三元组。
 
-    exists_fn(唯一键) -> bool，用于删除失败时复查记录是否真实残留。
+    说明：lambda 的默认参数（x=rid、k=key）是把循环变量当前的值“定住”，
+    否则循环结束后所有 lambda 拿到的都会是最后一个值。
     """
-    return [(f"删除{label} id={rid}",
-             lambda x=rid: delete_fn(x),
-             lambda k=key: exists_fn(k))
-            for rid, key in created if rid]
+    tasks = []
+    for rid, key in created:
+        if rid:
+            tasks.append((
+                f"删除{label} id={rid}",
+                lambda x=rid: delete_fn(x),
+                lambda k=key: exists_fn(k),
+            ))
+    return tasks
 
 
 # ---------------- 唯一字段存在性探测 ----------------
-# 说明：若依列表查询为 LIKE 模糊匹配，存在性判断必须按唯一字段精确匹配。
+# 若依列表查询是 LIKE 模糊匹配，存在性判断必须按唯一字段“精确”比对，防止误判。
+def _rows_contains(rows, field, value):
+    """普通列表遍历：rows 中是否存在 field 精确等于 value 的记录。"""
+    for row in rows:
+        if row.get(field) == value:
+            return True
+    return False
+
+
 def _user_exists(user_api, name):
     rows = user_api.list(params={"pageNum": 1, "pageSize": 50, "userName": name}).get("rows", [])
-    return any(r.get("userName") == name for r in rows)
+    return _rows_contains(rows, "userName", name)
 
 
 def _role_exists(role_api, name):
     rows = role_api.list(params={"pageNum": 1, "pageSize": 50, "roleName": name}).get("rows", [])
-    return any(r.get("roleName") == name for r in rows)
+    return _rows_contains(rows, "roleName", name)
 
 
 def _post_exists(post_api, code):
     rows = post_api.list(params={"pageNum": 1, "pageSize": 50, "postCode": code}).get("rows", [])
-    return any(r.get("postCode") == code for r in rows)
+    return _rows_contains(rows, "postCode", code)
 
 
 def _notice_exists(notice_api, title):
     rows = notice_api.list(params={"pageNum": 1, "pageSize": 50, "noticeTitle": title}).get("rows", [])
-    return any(r.get("noticeTitle") == title for r in rows)
+    return _rows_contains(rows, "noticeTitle", title)
 
 
 def _dict_type_exists(dict_api, dtype):
     rows = dict_api.type_list(params={"pageNum": 1, "pageSize": 50, "dictType": dtype}).get("rows", [])
-    return any(r.get("dictType") == dtype for r in rows)
+    return _rows_contains(rows, "dictType", dtype)
 
 
 def _dict_data_exists(dict_api, dtype, value):
+    # 字典数据要靠 dictType + dictValue 两个字段才能唯一定位
     rows = dict_api.data_list(params={"pageNum": 1, "pageSize": 50, "dictType": dtype}).get("rows", [])
-    return any(r.get("dictType") == dtype and str(r.get("dictValue")) == str(value) for r in rows)
+    for row in rows:
+        if row.get("dictType") == dtype and str(row.get("dictValue")) == str(value):
+            return True
+    return False
 
 
 def _dept_exists(dept_api, name):
-    return find_by(dept_api.list(params={"deptName": name}).get("data", []), "deptName", name) is not None
+    tree = dept_api.list(params={"deptName": name}).get("data", [])
+    return find_by(tree, "deptName", name) is not None
 
 
 def _menu_exists(menu_api, name):
-    return find_by(menu_api.list(params={"menuName": name}).get("data", []), "menuName", name) is not None
+    tree = menu_api.list(params={"menuName": name}).get("data", [])
+    return find_by(tree, "menuName", name) is not None
 
 
 # ---------------- 通用清理登记 ----------------
 @pytest.fixture
 def cleanup():
-    """登记需要在用例结束后执行的反向操作（用于“新增即被测动作”的用例）。
-    teardown 逆序执行并校验删除结果，失败会明确报错而非静默忽略。"""
-    items = []
+    """登记用例自定义的清理动作：cleanup(函数, "描述")。
 
-    def _register(fn, desc=None):
-        items.append((desc or getattr(fn, "__name__", "清理动作"), fn))
+    用于“新增本身就是被测动作”的用例（不能走 make_* 工厂）。
+    teardown 逆序执行并校验删除结果，失败明确报错。
+    """
+    tasks = []
 
-    yield _register
-    _exec_cleanup(items, "cleanup fixture")
+    def register(fn, desc=""):
+        tasks.append((desc or getattr(fn, "__name__", "清理动作"), fn, None))
+
+    yield register
+    _run_cleanup(tasks, "cleanup")
 
 
 # ---------------- 数据工厂（建-用-清） ----------------
 @pytest.fixture
 def make_user(user_api, suffix):
-    created = []
+    created = []  # [(userId, userName), ...]
 
-    def _make(**over):
+    def make(**over):
         name = over.get("userName", f"auto_u{suffix}")
         payload = {"userName": name, "nickName": over.get("nickName", "自动化用户"),
                    "password": over.get("password", "123456")}
         payload.update(over)
         res = user_api.add(payload)
         assert res.get("code") == 200, f"前置创建用户失败: {res}"
+        # 列表查询是模糊匹配，须按 userName 精确找回真实 userId
         rows = user_api.list(params={"pageNum": 1, "pageSize": 50, "userName": name}).get("rows", [])
-        exact = [r for r in rows if r.get("userName") == name]
-        uid = exact[0]["userId"] if exact else None
+        uid = None
+        for row in rows:
+            if row.get("userName") == name:
+                uid = row["userId"]
+                break
         created.append((uid, name))
         return {"userId": uid, "userName": name, "payload": payload}
 
-    yield _make
-    _exec_cleanup(_items(created, user_api.delete,
-                         lambda n: _user_exists(user_api, n), "用户"), "make_user")
+    yield make
+    tasks = _cleanup_tasks(created, user_api.delete,
+                           lambda name: _user_exists(user_api, name), "用户")
+    _run_cleanup(tasks, "make_user")
 
 
 @pytest.fixture
 def make_role(role_api, suffix):
-    created = []
+    created = []  # [(roleId, roleName), ...]
 
-    def _make(**over):
+    def make(**over):
         name = over.get("roleName", f"auto_r{suffix}")
         payload = {"roleName": name, "roleKey": over.get("roleKey", f"auto_rk{suffix}"),
                    "roleSort": over.get("roleSort", 9), "status": over.get("status", "0"),
@@ -230,21 +251,25 @@ def make_role(role_api, suffix):
         res = role_api.add(payload)
         assert res.get("code") == 200, f"前置创建角色失败: {res}"
         rows = role_api.list(params={"pageNum": 1, "pageSize": 50, "roleName": name}).get("rows", [])
-        exact = [r for r in rows if r.get("roleName") == name]
-        rid = exact[0]["roleId"] if exact else None
+        rid = None
+        for row in rows:
+            if row.get("roleName") == name:
+                rid = row["roleId"]
+                break
         created.append((rid, name))
         return {"roleId": rid, "roleName": name, "payload": payload}
 
-    yield _make
-    _exec_cleanup(_items(created, role_api.delete,
-                         lambda n: _role_exists(role_api, n), "角色"), "make_role")
+    yield make
+    tasks = _cleanup_tasks(created, role_api.delete,
+                           lambda name: _role_exists(role_api, name), "角色")
+    _run_cleanup(tasks, "make_role")
 
 
 @pytest.fixture
 def make_dept(dept_api, suffix):
-    created = []
+    created = []  # [(deptId, deptName), ...]
 
-    def _make(**over):
+    def make(**over):
         name = over.get("deptName", f"auto_d{suffix}")
         payload = {"parentId": over.get("parentId", 100), "deptName": name,
                    "orderNum": over.get("orderNum", 9), "status": over.get("status", "0")}
@@ -256,17 +281,18 @@ def make_dept(dept_api, suffix):
         created.append((did, name))
         return {"deptId": did, "deptName": name, "payload": payload}
 
-    yield _make
-    # _exec_cleanup 内部逆序 → 后建的子部门先删，避免父部门删不掉
-    _exec_cleanup(_items(created, dept_api.delete,
-                         lambda n: _dept_exists(dept_api, n), "部门"), "make_dept")
+    yield make
+    # _run_cleanup 逆序执行 → 后建的子部门先删，避免父部门删不掉
+    tasks = _cleanup_tasks(created, dept_api.delete,
+                           lambda name: _dept_exists(dept_api, name), "部门")
+    _run_cleanup(tasks, "make_dept")
 
 
 @pytest.fixture
 def make_menu(menu_api, suffix):
-    created = []
+    created = []  # [(menuId, menuName), ...]
 
-    def _make(**over):
+    def make(**over):
         name = over.get("menuName", f"auto_m{suffix}")
         payload = {"menuName": name, "parentId": over.get("parentId", 0),
                    "orderNum": over.get("orderNum", 9), "path": over.get("path", f"autom{suffix}"),
@@ -279,16 +305,17 @@ def make_menu(menu_api, suffix):
         created.append((mid, name))
         return {"menuId": mid, "menuName": name, "payload": payload}
 
-    yield _make
-    _exec_cleanup(_items(created, menu_api.delete,
-                         lambda n: _menu_exists(menu_api, n), "菜单"), "make_menu")
+    yield make
+    tasks = _cleanup_tasks(created, menu_api.delete,
+                           lambda name: _menu_exists(menu_api, name), "菜单")
+    _run_cleanup(tasks, "make_menu")
 
 
 @pytest.fixture
 def make_post(post_api, suffix):
-    created = []
+    created = []  # [(postId, postCode), ...]
 
-    def _make(**over):
+    def make(**over):
         code = over.get("postCode", f"auto_p{suffix}")
         payload = {"postCode": code, "postName": over.get("postName", f"auto岗位{suffix}"),
                    "postSort": over.get("postSort", 9), "status": over.get("status", "0")}
@@ -296,21 +323,25 @@ def make_post(post_api, suffix):
         res = post_api.add(payload)
         assert res.get("code") == 200, f"前置创建岗位失败: {res}"
         rows = post_api.list(params={"pageNum": 1, "pageSize": 50, "postCode": code}).get("rows", [])
-        exact = [r for r in rows if r.get("postCode") == code]
-        pid = exact[0]["postId"] if exact else None
+        pid = None
+        for row in rows:
+            if row.get("postCode") == code:
+                pid = row["postId"]
+                break
         created.append((pid, code))
         return {"postId": pid, "postCode": code, "payload": payload}
 
-    yield _make
-    _exec_cleanup(_items(created, post_api.delete,
-                         lambda c: _post_exists(post_api, c), "岗位"), "make_post")
+    yield make
+    tasks = _cleanup_tasks(created, post_api.delete,
+                           lambda code: _post_exists(post_api, code), "岗位")
+    _run_cleanup(tasks, "make_post")
 
 
 @pytest.fixture
 def make_dict_type(dict_api, suffix):
-    created = []
+    created = []  # [(dictId, dictType), ...]
 
-    def _make(**over):
+    def make(**over):
         dtype = over.get("dictType", f"auto_dt{suffix}")
         payload = {"dictName": over.get("dictName", f"auto字典{suffix}"), "dictType": dtype,
                    "status": over.get("status", "0")}
@@ -318,22 +349,26 @@ def make_dict_type(dict_api, suffix):
         res = dict_api.type_add(payload)
         assert res.get("code") == 200, f"前置创建字典类型失败: {res}"
         rows = dict_api.type_list(params={"pageNum": 1, "pageSize": 50, "dictType": dtype}).get("rows", [])
-        exact = [r for r in rows if r.get("dictType") == dtype]
-        did = exact[0]["dictId"] if exact else None
+        did = None
+        for row in rows:
+            if row.get("dictType") == dtype:
+                did = row["dictId"]
+                break
         created.append((did, dtype))
         return {"dictId": did, "dictType": dtype, "payload": payload}
 
-    yield _make
-    _exec_cleanup(_items(created, dict_api.type_delete,
-                         lambda d: _dict_type_exists(dict_api, d), "字典类型"), "make_dict_type")
+    yield make
+    tasks = _cleanup_tasks(created, dict_api.type_delete,
+                           lambda dtype: _dict_type_exists(dict_api, dtype), "字典类型")
+    _run_cleanup(tasks, "make_dict_type")
 
 
 @pytest.fixture
 def make_dict_data(dict_api, make_dict_type, suffix):
-    """创建字典数据；依赖一个独立的字典类型（由 make_dict_type 自动清理）。"""
+    """创建字典数据；未指定 dictType 时自动依赖一个独立的字典类型（随工厂清理）。"""
     created = []  # [(dictCode, dictType, dictValue), ...]
 
-    def _make(**over):
+    def make(**over):
         dtype = over.get("dictType")
         if not dtype:
             dtype = make_dict_type()["dictType"]
@@ -344,26 +379,32 @@ def make_dict_data(dict_api, make_dict_type, suffix):
         res = dict_api.data_add(payload)
         assert res.get("code") == 200, f"前置创建字典数据失败: {res}"
         rows = dict_api.data_list(params={"pageNum": 1, "pageSize": 50, "dictType": dtype}).get("rows", [])
-        match = [r for r in rows if str(r.get("dictValue")) == str(payload["dictValue"])]
-        code = match[0]["dictCode"] if match else None
+        code = None
+        for row in rows:
+            if str(row.get("dictValue")) == str(payload["dictValue"]):
+                code = row["dictCode"]
+                break
         created.append((code, dtype, payload["dictValue"]))
         return {"dictCode": code, "dictType": dtype, "payload": payload}
 
-    yield _make
-    # 字典数据需同时按 dictType + dictValue 复查存在性，故不走 _items 通用格式
-    _exec_cleanup(
-        [(f"删除字典数据 code={code}",
-          lambda x=code: dict_api.data_delete(x),
-          lambda d=dtype, v=value: _dict_data_exists(dict_api, d, v))
-         for code, dtype, value in created if code],
-        "make_dict_data")
+    yield make
+    # 字典数据要靠 dictType + dictValue 两字段复查存在性，与 _cleanup_tasks 的单键格式不同，手工组装
+    tasks = []
+    for code, dtype, value in created:
+        if code:
+            tasks.append((
+                f"删除字典数据 code={code}",
+                lambda x=code: dict_api.data_delete(x),
+                lambda d=dtype, v=value: _dict_data_exists(dict_api, d, v),
+            ))
+    _run_cleanup(tasks, "make_dict_data")
 
 
 @pytest.fixture
 def make_notice(notice_api, suffix):
-    created = []
+    created = []  # [(noticeId, noticeTitle), ...]
 
-    def _make(**over):
+    def make(**over):
         title = over.get("noticeTitle", f"auto公告{suffix}")
         payload = {"noticeTitle": title, "noticeType": over.get("noticeType", "1"),
                    "noticeContent": over.get("noticeContent", "<p>自动化内容</p>"),
@@ -372,11 +413,15 @@ def make_notice(notice_api, suffix):
         res = notice_api.add(payload)
         assert res.get("code") == 200, f"前置创建公告失败: {res}"
         rows = notice_api.list(params={"pageNum": 1, "pageSize": 50, "noticeTitle": title}).get("rows", [])
-        exact = [r for r in rows if r.get("noticeTitle") == title]
-        nid = exact[0]["noticeId"] if exact else None
+        nid = None
+        for row in rows:
+            if row.get("noticeTitle") == title:
+                nid = row["noticeId"]
+                break
         created.append((nid, title))
         return {"noticeId": nid, "noticeTitle": title, "payload": payload}
 
-    yield _make
-    _exec_cleanup(_items(created, notice_api.delete,
-                         lambda t: _notice_exists(notice_api, t), "公告"), "make_notice")
+    yield make
+    tasks = _cleanup_tasks(created, notice_api.delete,
+                           lambda title: _notice_exists(notice_api, title), "公告")
+    _run_cleanup(tasks, "make_notice")

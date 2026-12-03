@@ -65,7 +65,8 @@ def test_USER_ADD_003(user_api, cleanup, suffix):
     name = f"auto_d3_{suffix}"
     res = user_api.add({"userName": name, "nickName": "", "password": "123456"})
     created_id = _user_id(user_api, name)
-    cleanup(lambda: created_id and user_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: user_api.delete(created_id), f"删除误创建的用户 id={created_id}")
     # 修复后正确预期：接口拒绝 + 回查确认数据未被错误新增
     assert res.get("code") == 500 and "昵称不能为空" in res.get("msg", ""), f"实际: {res}"
     assert created_id is None, f"昵称为空仍被错误新增（userId={created_id}）"
@@ -77,7 +78,8 @@ def test_USER_ADD_004(user_api, cleanup, suffix):
     name = f"auto_d4_{suffix}"
     res = user_api.add({"userName": name, "nickName": "auto", "password": ""})
     created_id = _user_id(user_api, name) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and user_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: user_api.delete(created_id), f"删除误创建的用户 id={created_id}")
     # 修复后正确预期：接口拒绝 + 回查确认数据未被错误新增
     assert res.get("code") == 500 and "密码不能为空" in res.get("msg", ""), f"实际: {res}"
     assert created_id is None, f"密码为空仍被错误新增（userId={created_id}）"
@@ -90,7 +92,8 @@ def test_USER_ADD_006(user_api, cleanup, suffix):
     res = user_api.add({"userName": name, "nickName": "auto", "password": "123456"})
     # 仅当本次因缺陷被真正创建时才登记清理，避免误删环境中已存在的同名用户
     created_id = _user_id(user_api, name) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and user_api.delete(created_id))
+    if created_id:
+        cleanup(lambda: user_api.delete(created_id), f"删除误创建的用户 id={created_id}")
     # 正确预期：因“长度不合法”被拒绝（code=500），而非因“账号已存在”的偶然冲突
     assert res.get("code") == 500 and "已存在" not in res.get("msg", ""), f"实际: {res}"
     assert created_id is None, f"长度为 1 的用户名仍被错误新增（userId={created_id}）"
@@ -103,7 +106,8 @@ def test_USER_ADD_009(user_api, cleanup, suffix):
     res = user_api.add({"userName": name, "nickName": "auto", "password": "123456"})
     # 仅当本次因缺陷被真正创建时才登记清理，避免误删环境中已存在的同名用户
     created_id = _user_id(user_api, name) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and user_api.delete(created_id))
+    if created_id:
+        cleanup(lambda: user_api.delete(created_id), f"删除误创建的用户 id={created_id}")
     # 正确预期：因“长度超限”被拒绝（code=500），而非因“账号已存在”的偶然冲突
     assert res.get("code") == 500 and "已存在" not in res.get("msg", ""), f"实际: {res}"
     assert created_id is None, f"长度为 21 的用户名仍被错误新增（userId={created_id}）"
@@ -134,7 +138,8 @@ def test_ROLE_ADD_006(role_api, cleanup, suffix):
     res = role_api.add({"roleName": name, "roleKey": f"auto_rk6_{suffix}",
                         "roleSort": -1, "status": "0", "menuIds": [1], "deptIds": []})
     created_id = _role_id(role_api, name) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and role_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: role_api.delete(created_id), f"删除误创建的角色 id={created_id}")
     # 修复后正确预期：接口拒绝 + 回查确认负数排序角色未被错误新增
     assert res.get("code") == 500 and "显示顺序" in res.get("msg", ""), f"实际: {res}"
     assert created_id is None, f"显示顺序为 -1 仍被错误新增（roleId={created_id}）"
@@ -160,7 +165,8 @@ def test_MENU_ADD_005(menu_api, cleanup, suffix):
     res = menu_api.add({"menuName": name, "parentId": 0, "orderNum": 1,
                         "path": "", "menuType": "M", "status": "0"})
     created_id = _menu_id(menu_api, name) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and menu_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: menu_api.delete(created_id), f"删除误创建的菜单 id={created_id}")
     # 修复后正确预期：接口拒绝 + 回查确认空路由地址菜单未被错误新增
     assert res.get("code") == 500 and "路由地址" in res.get("msg", ""), f"实际: {res}"
     assert created_id is None, f"路由地址为空仍被错误新增（menuId={created_id}）"
@@ -174,7 +180,8 @@ def test_MENU_ADD_009(menu_api, cleanup, suffix):
                         "path": f"autom9{suffix}", "menuType": "C",
                         "component": "system/test/index", "status": "0"})
     created_id = _menu_id(menu_api, name) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and menu_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: menu_api.delete(created_id), f"删除误创建的菜单 id={created_id}")
     # 修复后正确预期：接口拒绝 + 回查确认孤立菜单未被错误新增
     assert res.get("code") == 500, f"预期上级不存在被拦截，实际: {res}"
     assert created_id is None, f"上级不存在仍被错误新增孤立菜单（menuId={created_id}）"
@@ -187,7 +194,8 @@ def test_DEPT_ADD_007(dept_api, cleanup, suffix):
     name = f"auto_d7_{suffix}"
     res = dept_api.add({"parentId": 999999, "deptName": name, "orderNum": 10, "status": "0"})
     created_id = _dept_id(dept_api, name) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and dept_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: dept_api.delete(created_id), f"删除误创建的部门 id={created_id}")
     msg = res.get("msg", "")
     # 正确预期：返回失败，提示为业务文案而非 Java 异常堆栈，且部门未被创建
     assert res.get("code") == 500 and "Cannot invoke" not in msg and "Exception" not in msg, f"实际: {res}"
@@ -208,19 +216,17 @@ def test_DEPT_EDIT_003(dept_api, cleanup, suffix):
     cid = _dept_id(dept_api, cname)
 
     def _clean():
-        # 先打破可能形成的循环，再先子后父删除
-        try:
-            dept_api.edit({"deptId": pid, "parentId": 100, "deptName": pname, "orderNum": 1, "status": "0"})
-        except Exception:
-            pass
+        # 先把 parent 重挂回根部门(100)打破可能的循环层级，再先子后父删除；
+        # 返回删除结果列表，由 cleanup fixture 统一校验，清理失败不会被掩盖
+        dept_api.edit({"deptId": pid, "parentId": 100, "deptName": pname,
+                       "orderNum": 1, "status": "0"})
+        results = []
         for did in (cid, pid):
-            try:
-                if did:
-                    dept_api.delete(did)
-            except Exception:
-                pass
+            if did:
+                results.append(dept_api.delete(did))
+        return results
 
-    cleanup(_clean)
+    cleanup(_clean, "打破循环层级并删除测试部门")
     res = dept_api.edit({"deptId": pid, "parentId": cid, "deptName": pname, "orderNum": 1, "status": "0"})
     assert res.get("code") == 500, f"预期禁止将上级设为下级，实际: {res}"
     # 回查：parent 的上级不应被改为自己的子部门（未形成循环层级）
@@ -236,7 +242,8 @@ def test_POST_ADD_008(post_api, cleanup, suffix):
     res = post_api.add({"postCode": code, "postName": f"auto岗位8{suffix}",
                         "postSort": -1, "status": "0"})
     created_id = _post_id(post_api, code) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and post_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: post_api.delete(created_id), f"删除误创建的岗位 id={created_id}")
     # 修复后正确预期：接口拒绝 + 回查确认负数岗位未被错误新增
     assert res.get("code") == 500, f"预期负数顺序被拒绝，实际: {res}"
     assert created_id is None, f"岗位顺序为 -1 仍被错误新增（postId={created_id}）"
@@ -249,7 +256,8 @@ def test_NOTICE_ADD_003(notice_api, cleanup, suffix):
     title = f"auto_n3_{suffix}"
     res = notice_api.add({"noticeTitle": title, "noticeType": "", "noticeContent": "内容"})
     created_id = _notice_id(notice_api, title) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and notice_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: notice_api.delete(created_id), f"删除误创建的公告 id={created_id}")
     # 修复后正确预期：接口拒绝且不落库
     assert res.get("code") == 500 and "公告类型不能为空" in res.get("msg", ""), f"实际: {res}"
     assert created_id is None, f"公告类型为空仍被错误新增（noticeId={created_id}）"
@@ -261,7 +269,8 @@ def test_NOTICE_ADD_004(notice_api, cleanup, suffix):
     title = f"auto_n4_{suffix}"
     res = notice_api.add({"noticeTitle": title, "noticeType": "3", "noticeContent": "内容"})
     created_id = _notice_id(notice_api, title) if res.get("code") == 200 else None
-    cleanup(lambda: created_id and notice_api.delete(created_id))
+    if created_id:  # 仅当因缺陷被误创建时才登记清理
+        cleanup(lambda: notice_api.delete(created_id), f"删除误创建的公告 id={created_id}")
     # 修复后正确预期：接口拒绝 + 回查确认非法类型公告未被错误新增
     assert res.get("code") == 500, f"预期非法类型被拒绝，实际: {res}"
     assert created_id is None, f"非法公告类型仍被错误新增（noticeId={created_id}）"
