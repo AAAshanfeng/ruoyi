@@ -1,145 +1,208 @@
-# 若依 Vue 项目 · 接口自动化测试
+<p align="center">
+  <h1 align="center">若依 RuoYi · 后台接口自动化测试</h1>
+  <p align="center">基于 pytest + requests + Redis + Allure 的接口测试与缺陷回归实践</p>
+</p>
 
-基于 **Python + Requests + Pytest** 的若依（RuoYi）后台接口自动化项目：
+<p align="center">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.11-blue">
+  <img alt="pytest" src="https://img.shields.io/badge/pytest-9.x-007acc">
+  <img alt="requests" src="https://img.shields.io/badge/HTTP-requests-28a745">
+  <img alt="redis" src="https://img.shields.io/badge/Captcha-redis-d03838">
+  <img alt="Allure" src="https://img.shields.io/badge/report-Allure-00a8a8">
+</p>
 
-- **第一批 45 条**常规接口用例（登录与用户 8、角色 11、菜单 5、部门 5、岗位 4、字典 7、公告 5），全部断言修复前的正常业务预期并**通过**。
-- **登录专项 4 条**（`test_login.py`）：正确登录 / 错误密码 / 错误验证码 / 验证码为空，动态取码、不硬编码。
-- **第二批 14 条**缺陷回归用例，按**修复后的正确预期**断言（既校验接口拒绝、也回查数据未被错误新增/修改），用 `xfail(strict=True)` 标记当前已知缺陷。
-
-用例编号、测试场景与预期结果均严格保留原始用例语义；报告已接入 **Allure**。
-
----
-
-## 一、环境与接口分析（实测，非猜测）
-
-- 入口：`http://localhost/dev-api`（前端 nginx 代理，与用例表 URL 一致）
-- 响应信封：`{"code": <业务码>, "msg": "...", "data/rows/total/token": ...}`
-  - ⚠️ **HTTP 状态码恒为 200**，真实结果在业务字段 `code`：`200` 成功、`500` 业务失败、`401` 未认证。
-  - 因此所有断言均校验 `code` + 关键业务字段，而非仅 HTTP 状态码。
-- 登录：`GET /captchaImage` 取算术型验证码 → 后端把答案写入 Redis `captcha_codes::{uuid}`
-  → `POST /login {username,password,code,uuid}` 返回 `token`。
-
-### Token 获取方式（关键设计）
-若依默认验证码为**算术型**（如 `0+5=?`），OCR 实测极不稳定（0/20 成功），无法支撑可重复执行。
-本项目采用**从后端 Redis 读取真实验证码答案**的方式登录：稳定、不修改源码/数据库/业务数据，
-Token 不硬编码。全部环境配置集中在根目录 `config.py`：Base URL / 超时 / Redis 提供本地开发默认值，
-**登录账号密码只从环境变量 `RUOYI_USERNAME` / `RUOYI_PASSWORD` 读取，明文凭证不进代码库**。
+> 📊 测试报告：本地 `allure-report/`（`allure open allure-report` 查看）；结果数据见第八节。
 
 ---
 
-## 二、项目结构
+## 一、项目简介
 
-```
-ruoyi/
-├── config.py            # 唯一配置入口：base_url/超时/Redis 模块级常量（环境变量可覆盖）+ 凭证仅从环境变量读取（无明文凭证，可安全入库）
+以开源后台管理系统 **RuoYi-Vue（若依）** 的 system 模块接口为被测对象，搭建的接口自动化测试工程：
+
+- **被测系统**：`http://localhost/dev-api`（本地 nginx 代理 → 若依后端 8080），未改动任何后端源码与数据库。
+- **测试目标**：验证用户/角色/菜单/部门/岗位/字典/公告等核心后台模块的接口契约与业务规则；对执行中发现的后端校验缺失类缺陷建立可持续运行的回归用例集。
+- **用例规模**：**63 条** —— 第一批常规用例 45 条（全部通过）+ 登录专项 4 条 + 第二批缺陷回归 14 条（`xfail(strict=True)` 钉住）。用例编号、场景、预期严格对应《若依用例.xlsx》。
+- **关键设计**：响应断言基于业务 `code` 而非 HTTP 状态码；验证码答案从后端 Redis 直读实现全自动登录；测试数据运行时自造、结束精确清理、环境零残留。
+
+---
+
+## 二、技术栈
+
+| 类别 | 选型 | 版本 |
+|---|---|---|
+| 测试框架 | pytest | 9.0.2 |
+| HTTP 请求 | requests（Session 复用） | 2.34.2 |
+| 验证码直读 | redis（仅读 `captcha_codes:*`） | 8.2.0 |
+| 测试报告 | allure-pytest + Allure CLI | 2.16.2 / 2.46.1 |
+| 运行环境 | Python | 3.11.5 |
+
+依赖全部固化在 `requirements.txt`，无其他第三方库（不直连 MySQL，数据库校验一律通过查询接口回查完成）。
+
+---
+
+## 三、测试范围与用例覆盖
+
+| 业务模块 | 文件 | 用例数 | 覆盖内容 |
+|---|---|---:|---|
+| 用户管理 | `test_user.py` | 8 | 列表/详情/新增/修改/删除、无 Token、无效 Token、用户名重复 |
+| 角色管理 | `test_role.py` | 11 | 列表/新增/修改/删除、状态变更、数据权限、菜单权限回查、分配/取消/查询已分配用户 |
+| 菜单管理 | `test_menu.py` | 5 | 列表/新增/修改/删除、树结构 |
+| 部门管理 | `test_dept.py` | 5 | 列表/新增/修改/删除、树结构 |
+| 岗位管理 | `test_post.py` | 4 | 列表/新增/修改/删除 |
+| 字典管理 | `test_dict.py` | 7 | 字典类型与字典数据的增删改查 |
+| 通知公告 | `test_notice.py` | 5 | 列表/新增/修改/删除 |
+| 登录专项 | `test_login.py` | 4 | 正确登录 / 密码错误 / 验证码错误 / 验证码为空 |
+| 缺陷回归 | `test_defect_regression.py` | 14 | 后端校验缺失类缺陷，按修复后正确预期断言（见第九节） |
+| **合计** | | **63** | 常规 45 + 登录 4 + 缺陷回归 14 |
+
+---
+
+## 四、目录结构
+
+```text
+.
+├── config.py                 # 唯一配置入口：base_url/超时/Redis 默认值，凭证仅从环境变量读取
 ├── core/
-│   ├── client.py         # RuoYiClient：Session 复用 + 显式 get/post/put/delete + 三个断言辅助函数
-│   └── auth.py           # TokenProvider：取验证码 → Redis 读答案 → 登录换 Token（带重试）
-├── apis/                 # 各模块接口封装（user/role/menu/dept/post/dict/notice），方法=URL+参数
-├── utils/tree.py         # 树形遍历与查找：walk / find_by / exists（普通递归，非生成器）
-├── conftest.py           # Token/接口对象/suffix fixture、数据工厂（建-用-清）、严格清理校验
-├── testcases/            # 第一批 45 条 + 登录专项 4 条 + 第二批 14 条缺陷回归用例
-├── allure-results/       # pytest 运行自动产出的 Allure 结果数据（不入库）
-├── allure-report/        # allure generate 渲染出的静态 HTML 报告（不入库）
-├── 若依用例.xlsx / 自动化用例.txt   # 原始用例输入
-├── 缺陷记录.md          # 逐条缺陷实测记录
-├── pytest.ini
+│   ├── client.py             # RuoYiClient：Session 复用 + get/post/put/delete + 断言辅助函数
+│   └── auth.py               # TokenProvider：取验证码 → Redis 读答案 → 登录换 Token（带重试）
+├── apis/                     # 接口封装，方法=URL+参数（user/role/menu/dept/post/dict/notice）
+├── utils/tree.py             # 树形遍历查找：walk / find_by / exists（部门树、菜单兼容）
+├── conftest.py               # fixture：Token、接口对象、suffix、cleanup、8 个数据工厂、严格清理
+├── testcases/                # 63 条用例（按业务模块拆分，见第三节）
+├── allure-results/           # pytest 运行产物（不入库）
+├── allure-report/            # Allure HTML 报告（不入库）
+├── 若依用例.xlsx             # 原始用例输入
+├── 自动化用例.txt            # 用例设计与执行备注
+├── 缺陷记录.md               # 14 条缺陷逐条实测记录
+├── pytest.ini                # testpaths / -v / --alluredir / --clean-alluredir
 └── requirements.txt
 ```
 
-### 核心模块当前实现
+---
 
-- **`core/client.py`**：`RuoYiClient` 使用 `requests.Session()` 复用连接；get/post/put/delete 四个方法各自直接调用对应动词，支持 `params/json/headers/with_token`；`with_token=False` 可发匿名请求（401 类用例）；保留 `last_response` 供调试。断言辅助为普通函数：`assert_ok`（code=200）、`assert_biz_error`（code=500+文案关键字）、`assert_unauthorized`（code=401，`path_contains` 参数真实参与断言，校验认证失败提示中包含请求路径）。
-- **`core/auth.py`**：`TokenProvider.login()` 直线流程——`_get_captcha()` 取 uuid → `_read_code()` 从 Redis 读验证码答案（去 JSON 引号）→ `_post_login()` 提交登录；最多重试 5 次（应对 Redis 偶发读不到）；`captchaEnabled=false` 时自动降级免验证码登录；失败抛 `RuntimeError`。
-- **`conftest.py`**：session 级 `client`/`anon_client`（结束关闭 Session）；`suffix` 用时间戳+列表计数保证数据命名唯一；七个接口对象 fixture；`cleanup(函数, "描述")` 登记用例自定义清理；`make_user/role/dept/menu/post/dict_type/dict_data/notice` 八个数据工厂（建-用-清）。清理统一由 `_run_cleanup` 执行固定三元组任务 `（描述, 删除函数, 存在检查函数）`，逆序、校验业务 code、失败汇总报错。
-- **`utils/tree.py`**：`walk()` 用普通列表递归把树形 children 展平（兼容部门树/菜单扁平两种形态），`find_by()`/`exists()` 在其基础上按字段精确查找；供 conftest 与用例复用。
+## 五、核心实现
+
+### 1. 接口分层封装（`apis/` + `core/client.py`）
+
+`RuoYiClient` 基于 `requests.Session()` 复用连接，四个显式方法支持 `params/json/headers/with_token`；`apis/` 每个模块一个类，用例只表达业务意图，URL 细节不外溢。
+
+**关键实测结论**：若接口的 HTTP 状态码恒为 200，真实结果在响应体 `code`（200 成功 / 500 业务失败 / 401 未认证），因此断言辅助 `assert_ok` / `assert_biz_error` / `assert_unauthorized` 全部围绕业务 `code` 与 msg 文案编写；`assert_unauthorized(path_contains=...)` 会校验认证失败提示中确实包含被请求路径。
+
+### 2. 动态验证码与 Token（`core/auth.py`）
+
+若依算术型验证码 OCR 实测 0/20 成功，无法支撑稳定回归。方案改为**读后端 Redis**：
+
+```text
+GET /captchaImage → uuid ─→ GET redis: captcha_codes::{uuid} 取真实答案
+                          └→ POST /login {username,password,code,uuid} → token
+```
+
+`TokenProvider.login()` 最多重试 5 次，`captchaEnabled=false` 时自动降级免验证码登录；Token 由 session 级 `client` fixture 注入，测试代码中不出现任何硬编码 Token。
+
+### 3. Fixture 与测试数据管理（`conftest.py`）
+
+- **命名唯一**：`suffix`（时间戳+计数）派生 `auto_u{suffix}` 等独立数据，用例互不冲突；
+- **数据工厂**：`make_user/role/dept/menu/post/dict_type/dict_data/notice` 八个工厂「建-用-清」一体，创建后按唯一字段精确回查真实 ID；
+- **精确匹配**：若依列表查询是 LIKE 模糊匹配，所有取 ID / 存在性判断都按唯一字段（userName/roleName/postCode/dictType…）精确比对，避免误删错判；
+- **严格清理**：`cleanup` 与工厂 teardown 统一走 `_run_cleanup` —— 按登记**逆序**执行（先子后父）、校验删除接口业务 `code`、删除失败时复查记录是否真实存在（已被用例正文删过则不误报），任何真实失败汇总后抛 `RuntimeError`，不静默吞异常。
+
+### 4. 缺陷回归（`test_defect_regression.py`）
+
+14 条用例按**修复后的正确预期**编写断言：既校验接口应拒绝（`code=500` + 业务文案，而非暴露 Java/SQL 异常），又**回查数据未被错误新增/修改**（如非法状态未落库、循环层级未形成）。用 `xfail(strict=True)` 标记：未修复计 xfail，修复后自动转 XPASS 提醒摘除标记，不固化错误行为。
 
 ---
 
-## 三、测试数据与独立性
+## 六、环境要求与配置
 
-- 新增/修改/删除类用例**运行时自造独立数据**（命名带唯一时间戳后缀 `auto_*`），
-  使用生成的真实 ID 操作，**不依赖**用例表中手动遗留的固定 ID。
-- 每条用例结束由 fixture `cleanup` / `make_*` 自动删除本次创建的数据；树形数据按“先子后父”逆序清理。
-- **清理不静默吞异常**：`_run_cleanup` 按登记顺序逆序执行并校验删除接口业务 `code`；删除失败且复查发现数据仍存在时抛出 `RuntimeError` 明确报告残留（若记录已被用例正文删除则视为无需清理，不算失败）。
-- **数据查找均按唯一字段精确匹配**（userName/roleName/postCode/noticeTitle/dictType 及菜单/部门名称）：因若依列表查询为 LIKE 模糊匹配，避免误命中同名子串记录。
-- 字典数据依赖自造的独立字典类型；角色分配用户依赖自造的独立角色与用户。
-- 执行后环境中不残留 `auto_*` 数据（已实测校验）。
+| 依赖 | 要求 | 说明 |
+|---|---|---|
+| 若依后端 | `localhost:8080` 已启动 | RuoYi-Vue 单体版 |
+| 前端代理 | nginx `localhost`，`/dev-api` 转发 | 与用例表入口一致 |
+| MySQL | 后端正常连接即可 | 本项目不直连数据库 |
+| Redis | `localhost:6379` / db0 | 仅读取验证码 key，不写入 |
+| Allure CLI | 报告生成用 | `npm install -g allure-commandline` 或 scoop |
+
+配置集中在根目录 `config.py`，全部支持环境变量覆盖：
+
+| 环境变量 | 用途 | 默认值 |
+|---|---|---|
+| `RUOYI_USERNAME` / `RUOYI_PASSWORD` | 登录凭证（**必填，只从环境变量读取，不落盘**） | 无 |
+| `RUOYI_BASE_URL` / `RUOYI_TIMEOUT` | 接口入口 / 超时 | `http://localhost/dev-api` / 15s |
+| `RUOYI_REDIS_HOST` / `PORT` / `DB` / `PASSWORD` | 验证码读取来源 | localhost / 6379 / 0 / 无密码 |
 
 ---
 
-## 四、运行方式
+## 七、快速开始
 
 ```bash
 # 1. 安装依赖
+python -m venv .venv
+# Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. 设置登录凭证（必需，仅环境变量，不写入代码）
+# 2. 配置运行环境与凭证（不写入代码）
 # PowerShell：
-$env:RUOYI_USERNAME = "admin"
-$env:RUOYI_PASSWORD = "admin123"
-# Linux/macOS： export RUOYI_USERNAME=admin RUOYI_PASSWORD=admin123
+$env:RUOYI_USERNAME = "<登录账号>"
+$env:RUOYI_PASSWORD = "<登录密码>"
 
-# 3. 运行全部用例（45 常规 + 4 登录 通过，14 已知缺陷 xfail）
-#    pytest.ini 已配置 --alluredir，运行时自动生成 allure-results/
-python -m pytest
+# 3. 运行
+python -m pytest                                        # 全量 63 条
+python -m pytest testcases/test_role.py -v              # 单模块
+python -m pytest testcases/test_defect_regression.py    # 仅缺陷回归
+```
 
-# 4. 运行单个模块 / 登录专项 / 仅第二批回归
-python -m pytest testcases/test_user.py -v
-python -m pytest testcases/test_login.py -v
-python -m pytest testcases/test_defect_regression.py -v
+> 未设置凭证环境变量时，`config.py` 会在启动阶段直接给出中文提示报错。
 
-# 5. 生成并查看 Allure 报告（需 allure 命令行）
+---
+
+## 八、测试执行结果与报告
+
+最近一次全量执行（本机实测记录）：
+
+```text
+================= 49 passed, 14 xfailed in 521.43s (0:08:41) ==================
+```
+
+| 结果 | 数量 | 说明 |
+|---|---:|---|
+| PASS | 49 | 常规 45 + 登录专项 4 |
+| XFAIL | 14 | 已知后端缺陷，按修复后预期断言 |
+| FAIL / XPASS | 0 | — |
+
+运行后环境零 `auto_*` 残留（对 7 个模块逐一查询校验）。Allure 统计与之一致：`passed:49, failed:0, broken:0, skipped(已知缺陷):14, total:63`。
+
+### 报告查看
+
+```bash
+pytest                                              # 自动生成 ./allure-results
 allure generate allure-results -o allure-report --clean
-allure open allure-report
-#   或直接： allure serve allure-results
+allure open allure-report                           # 或： allure serve allure-results
 ```
 
-> 前置条件：若依后端（8080）、前端（dev-api 代理）与 Redis（localhost:6379/db0）均已启动。
-> 换环境执行可用环境变量覆盖非敏感项：`RUOYI_BASE_URL` / `RUOYI_TIMEOUT` / `RUOYI_REDIS_HOST` 等（见 `config.py`）。
-> 若环境已关闭验证码（`captchaEnabled=false`），`TokenProvider` 会自动降级为免验证码登录。
+> 报告截图（预留，后续补充至 `docs/screenshots/`）：
+>
+> ![Allure 总览](./docs/screenshots/allure_overview.png)
+> ![用例详情](./docs/screenshots/allure_case_detail.png)
 
 ---
 
-## 五、执行结果
+## 九、代表性缺陷案例
 
-全量 63 条用例**真实运行**结果（最近一次全量执行，非虚构）：
+14 条钉住缺陷的完整实测记录见 [`缺陷记录.md`](./缺陷记录.md)，此处摘 4 类典型：
 
-```
-49 passed, 14 xfailed in 521.43s (0:08:41)
-```
+| 用例 | 现象（实测） | 期望（修复后） |
+|---|---|---|
+| `USER-ADD-003` | 昵称为空仍新增成功，直接触发数据库异常并把 Java 报错暴露给前端 | `code=500` 提示"昵称不能为空"，不落库 |
+| `ROLE-ADD-006` | 显示顺序 `-1` 保存成功 | 拒绝负数排序，不落库 |
+| `DEPT-EDIT-003` | 部门上级改为自己的子部门成功，形成**循环层级**，该部门在前端消失 | 业务规则拦截；用例回查 `parentId` 未被子部门覆盖 |
+| `NOTICE-ADD-003` | 公告类型为空抛 SQL 异常（`notice_type` 无默认值） | 参数校验先行，返回业务文案而非底层异常 |
 
-| 批次 | 模块 | 用例数 | 结果 |
-|------|------|--------|------|
-| 第一批 | 登录与用户管理 | 8 | 通过 |
-| 第一批 | 角色管理 | 11 | 通过 |
-| 第一批 | 菜单管理 | 5 | 通过 |
-| 第一批 | 部门管理 | 5 | 通过 |
-| 第一批 | 岗位管理 | 4 | 通过 |
-| 第一批 | 字典管理 | 7 | 通过 |
-| 第一批 | 通知公告 | 5 | 通过 |
-| 登录专项 | 登录接口 | 4 | 通过（正确登录/错密码/错验证码/验证码为空） |
-| 第二批 | 缺陷回归 | 14 | xfail（已知缺陷，均按修复后正确预期断言） |
-
-Allure 报告统计：`failed:0, broken:0, passed:49, skipped(已知缺陷):14, total:63`。
+缺陷回归断言的共同特点：**拒绝 + 回查**双校验——不仅断接口返回，还按唯一字段精确回查确认脏数据未落库/原数据未被错误修改，避免"偶然冲突 500"造成假通过。
 
 ---
 
-## 六、第二批缺陷回归说明
+## 十、说明
 
-`testcases/test_defect_regression.py` 覆盖以下 14 条**当前存在真实后端缺陷**的用例：
-`USER-ADD-003/004/006/009`、`USER-EDIT-005`、`ROLE-ADD-006`、`ROLE-EDIT-005`、
-`MENU-ADD-005/009`、`DEPT-ADD-007`、`DEPT-EDIT-003`、`POST-ADD-008`、`NOTICE-ADD-003/004`。
-
-原则（遵守需求，不固化错误行为）：
-
-- 断言写的是**修复后的正确预期**：不仅校验接口返回 `code=500` 且提示为业务文案（而非暴露 Java/SQL 异常），
-  还**回查数据未被错误新增/修改**（如角色非法状态、负数排序、菜单/部门上级不存在、部门循环层级、岗位负数排序、公告非法类型均补充了“确认未落库/状态未变”的回查断言）。
-- 用 `@pytest.mark.xfail(strict=True, reason="已知缺陷...")` 标记：缺陷未修复时判为 `xfail`（符合预期）；
-  **一旦开发修复，用例会变为 `xpass`，strict 模式下报失败**，提醒维护者将其转正为常规通过用例。
-- 断言刻意区分“校验被正确拒绝”与“偶然冲突导致的 500”（如手机号唯一性冲突、用户名“已存在”），
-  避免因环境遗留数据产生假通过。
-- 缺陷下若误创建脏数据，用例结束前按精确匹配清理；`DEPT-EDIT-003` 的循环层级先破环再逆序删除，
-  执行后环境不残留 `auto_*` 数据（已实测校验）。
-
-> 逐条缺陷的接口、实测响应、当前错误行为与期望修复行为，详见 [`缺陷记录.md`](./缺陷记录.md)。
+- 本项目为软件测试学习与求职展示用途，重点展示：接口分析与封装、可自动化的登录方案设计、独立数据管理、严格清理、缺陷定位与回归钉住、Allure 报告接入。
+- 仓库不包含任何真实凭据：登录账号密码只从环境变量读取，`config.py` 可直接入库。
+- 被测系统为本地部署的 RuoYi-Vue 默认环境，测试过程未修改后端源码、数据库结构及既有业务数据。

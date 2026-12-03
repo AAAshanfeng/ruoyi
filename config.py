@@ -4,9 +4,9 @@
 
 安全约定：
   - 账号密码【只从环境变量读取】，本文件不含明文凭证，可安全提交到 Git；
-  - 运行前先设置环境变量（PowerShell 示例）：
-      $env:RUOYI_USERNAME = "admin"
-      $env:RUOYI_PASSWORD = "admin123"
+  - 运行前先设置环境变量（PowerShell 示例，填写你所连环境的真实登录账号，勿写入代码）：
+      $env:RUOYI_USERNAME = "<登录账号>"
+      $env:RUOYI_PASSWORD = "<登录密码>"
   - 非敏感项（URL/超时/Redis）也有默认值（本地开发环境），换环境时
     用环境变量覆盖：RUOYI_BASE_URL / RUOYI_TIMEOUT / RUOYI_REDIS_HOST /
     RUOYI_REDIS_PORT / RUOYI_REDIS_DB / RUOYI_REDIS_PASSWORD
