@@ -31,19 +31,28 @@ Token 不硬编码。全部环境配置集中在根目录 `config.py`：Base URL
 
 ```
 ruoyi/
-├── config.py            # 唯一配置入口：base_url/超时/Redis 默认值 + 环境变量读取账号密码（无明文凭证，可安全入库）
+├── config.py            # 唯一配置入口：base_url/超时/Redis 模块级常量（环境变量可覆盖）+ 凭证仅从环境变量读取（无明文凭证，可安全入库）
 ├── core/
-│   ├── client.py         # RuoYiClient（requests.Session 复用）+ 响应解析 + 断言辅助
-│   └── auth.py           # TokenProvider：Redis 读验证码 → 登录 → Token
-├── apis/                 # 各模块接口封装（user/role/menu/dept/post/dict/notice）
-├── utils/tree.py         # 部门/菜单树形结构遍历与查找
-├── conftest.py           # Token fixture、接口对象、数据工厂（建-用-清）、严格清理校验
+│   ├── client.py         # RuoYiClient：Session 复用 + 显式 get/post/put/delete + 三个断言辅助函数
+│   └── auth.py           # TokenProvider：取验证码 → Redis 读答案 → 登录换 Token（带重试）
+├── apis/                 # 各模块接口封装（user/role/menu/dept/post/dict/notice），方法=URL+参数
+├── utils/tree.py         # 树形遍历与查找：walk / find_by / exists（普通递归，非生成器）
+├── conftest.py           # Token/接口对象/suffix fixture、数据工厂（建-用-清）、严格清理校验
 ├── testcases/            # 第一批 45 条 + 登录专项 4 条 + 第二批 14 条缺陷回归用例
 ├── allure-results/       # pytest 运行自动产出的 Allure 结果数据（不入库）
 ├── allure-report/        # allure generate 渲染出的静态 HTML 报告（不入库）
+├── 若依用例.xlsx / 自动化用例.txt   # 原始用例输入
+├── 缺陷记录.md          # 逐条缺陷实测记录
 ├── pytest.ini
 └── requirements.txt
 ```
+
+### 核心模块当前实现
+
+- **`core/client.py`**：`RuoYiClient` 使用 `requests.Session()` 复用连接；get/post/put/delete 四个方法各自直接调用对应动词，支持 `params/json/headers/with_token`；`with_token=False` 可发匿名请求（401 类用例）；保留 `last_response` 供调试。断言辅助为普通函数：`assert_ok`（code=200）、`assert_biz_error`（code=500+文案关键字）、`assert_unauthorized`（code=401，`path_contains` 参数真实参与断言，校验认证失败提示中包含请求路径）。
+- **`core/auth.py`**：`TokenProvider.login()` 直线流程——`_get_captcha()` 取 uuid → `_read_code()` 从 Redis 读验证码答案（去 JSON 引号）→ `_post_login()` 提交登录；最多重试 5 次（应对 Redis 偶发读不到）；`captchaEnabled=false` 时自动降级免验证码登录；失败抛 `RuntimeError`。
+- **`conftest.py`**：session 级 `client`/`anon_client`（结束关闭 Session）；`suffix` 用时间戳+列表计数保证数据命名唯一；七个接口对象 fixture；`cleanup(函数, "描述")` 登记用例自定义清理；`make_user/role/dept/menu/post/dict_type/dict_data/notice` 八个数据工厂（建-用-清）。清理统一由 `_run_cleanup` 执行固定三元组任务 `（描述, 删除函数, 存在检查函数）`，逆序、校验业务 code、失败汇总报错。
+- **`utils/tree.py`**：`walk()` 用普通列表递归把树形 children 展平（兼容部门树/菜单扁平两种形态），`find_by()`/`exists()` 在其基础上按字段精确查找；供 conftest 与用例复用。
 
 ---
 
@@ -52,7 +61,7 @@ ruoyi/
 - 新增/修改/删除类用例**运行时自造独立数据**（命名带唯一时间戳后缀 `auto_*`），
   使用生成的真实 ID 操作，**不依赖**用例表中手动遗留的固定 ID。
 - 每条用例结束由 fixture `cleanup` / `make_*` 自动删除本次创建的数据；树形数据按“先子后父”逆序清理。
-- **清理不再静默吞异常**：`_exec_cleanup` 按登记顺序逆序执行并校验删除接口业务 `code`；删除失败且复查发现数据仍存在时抛出 `RuntimeError` 明确报告残留（若记录已被用例正文删除则视为无需清理，不算失败）。
+- **清理不静默吞异常**：`_run_cleanup` 按登记顺序逆序执行并校验删除接口业务 `code`；删除失败且复查发现数据仍存在时抛出 `RuntimeError` 明确报告残留（若记录已被用例正文删除则视为无需清理，不算失败）。
 - **数据查找均按唯一字段精确匹配**（userName/roleName/postCode/noticeTitle/dictType 及菜单/部门名称）：因若依列表查询为 LIKE 模糊匹配，避免误命中同名子串记录。
 - 字典数据依赖自造的独立字典类型；角色分配用户依赖自造的独立角色与用户。
 - 执行后环境中不残留 `auto_*` 数据（已实测校验）。
@@ -94,10 +103,10 @@ allure open allure-report
 
 ## 五、执行结果
 
-全量 63 条用例**真实运行**结果（非虚构）：
+全量 63 条用例**真实运行**结果（最近一次全量执行，非虚构）：
 
 ```
-49 passed, 14 xfailed in 522.92s (0:08:42)
+49 passed, 14 xfailed in 521.43s (0:08:41)
 ```
 
 | 批次 | 模块 | 用例数 | 结果 |
