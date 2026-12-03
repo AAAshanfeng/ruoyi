@@ -13,7 +13,7 @@
 
 > 📊 **测试报告**：本地 `allure-report/`（`allure open allure-report`）
 >
-> 📋 **测试用例**：完整用例见 [`若依用例.xlsx`](./若依用例.xlsx)　|　代表性用例在线浏览见 [`docs/test-cases.md`](./docs/test-cases.md)
+> 📋 **测试用例**：完整用例见 [`若依用例.xlsx`](./若依用例.xlsx)　|　代表性用例在线浏览见 [`docs/test-cases.md`](./docs/test-cases.md)　|　手工测试总结见 [`docs/manual-api-testing.md`](./docs/manual-api-testing.md)
 
 ---
 
@@ -75,10 +75,10 @@
 ├── conftest.py               # fixture：Token、接口对象、suffix、cleanup、8 个数据工厂、严格清理
 ├── testcases/                # 63 条用例（按业务模块拆分，见第三节）
 ├── docs/test-cases.md        # 代表性接口用例展示（源自 Excel，GitHub 网页可直接阅读）
+├── docs/manual-api-testing.md # 手工接口测试总结（范围/方法/工具/代表缺陷/与自动化关系）
 ├── allure-results/           # pytest 运行产物（不入库）
 ├── allure-report/            # Allure HTML 报告（不入库）
 ├── 若依用例.xlsx             # 完整用例库（原始输入）
-├── 自动化用例.txt            # 用例设计与执行备注
 ├── 缺陷记录.md               # 14 条缺陷逐条实测记录
 ├── pytest.ini                # testpaths / -v / --alluredir / --clean-alluredir
 └── requirements.txt
