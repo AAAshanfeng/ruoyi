@@ -1,0 +1,25 @@
+# 若依接口自动化 - 环境配置
+# 说明：所有环境相关参数集中在此，脚本中不硬编码 URL / 账号 / Redis。
+
+env:
+  # 前端 nginx 代理入口（与用例表 URL 一致，走 /dev-api 前缀）
+  base_url: "http://localhost/dev-api"
+  timeout: 15
+
+# 登录账号（仅用于获取 Token，非硬编码在测试脚本中）
+auth:
+  username: "admin"
+  password: "admin123"
+
+# 验证码答案来源：从后端 Redis 读取（captcha_codes::{uuid}）
+# 若依默认算术型验证码，答案以字符串形式存于 db0
+redis:
+  host: "localhost"
+  port: 6379
+  db: 0
+  password: null
+  captcha_key_prefix: "captcha_codes:"
+
+# 测试数据命名前缀，便于识别与清理
+data:
+  prefix: "auto"
