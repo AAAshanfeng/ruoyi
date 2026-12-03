@@ -11,7 +11,7 @@
   <img alt="Allure" src="https://img.shields.io/badge/report-Allure-00a8a8">
 </p>
 
-> 📊 **测试报告**：本地 `allure-report/`（`allure open allure-report`）　|　在线：首次成功运行 workflow 后为 <https://aaashanfeng.github.io/ruoyi/>
+> 📊 **测试报告**：本地 `allure-report/`（`allure open allure-report`）
 >
 > 📋 **测试用例**：完整用例见 [`若依用例.xlsx`](./若依用例.xlsx)　|　代表性用例在线浏览见 [`docs/test-cases.md`](./docs/test-cases.md)
 
@@ -74,8 +74,7 @@
 ├── utils/tree.py             # 树形遍历查找：walk / find_by / exists（部门树、菜单兼容）
 ├── conftest.py               # fixture：Token、接口对象、suffix、cleanup、8 个数据工厂、严格清理
 ├── testcases/                # 63 条用例（按业务模块拆分，见第三节）
-├── docs/test-cases.md        # 代表性接口用例在线展示（源自 Excel）
-├── .github/workflows/        # GitHub Actions：手动触发跑用例 + 部署 Allure 报告到 Pages
+├── docs/test-cases.md        # 代表性接口用例展示（源自 Excel，GitHub 网页可直接阅读）
 ├── allure-results/           # pytest 运行产物（不入库）
 ├── allure-report/            # Allure HTML 报告（不入库）
 ├── 若依用例.xlsx             # 完整用例库（原始输入）
@@ -180,20 +179,13 @@ python -m pytest testcases/test_defect_regression.py    # 仅缺陷回归
 
 ### 报告查看
 
-本地（始终可用，不受 CI 配置影响）：
+运行 pytest 后本地生成并查看：
 
 ```bash
 pytest                                              # 自动生成 ./allure-results
 allure generate allure-results -o allure-report --clean
 allure open allure-report                           # 或： allure serve allure-results
 ```
-
-在线（GitHub Pages，由 Actions 自动发布）：
-
-1. 仓库 **Settings → Pages → Build and deployment → Source 选 `GitHub Actions`**；
-2. 按 `.github/workflows/allure-report.yml` 顶部注释准备环境：配置 Secrets（`RUOYI_USERNAME` / `RUOYI_PASSWORD`，及可选 `RUOYI_BASE_URL` / Redis 地址），并使用 **self-hosted runner**（能访问本地若依）或公网可达的被测环境；
-3. 在 **Actions → Run API Tests & Publish Allure Report → Run workflow** 手动触发；
-4. 成功后访问 <https://aaashanfeng.github.io/ruoyi/>（报告保留 passed / failed / xfailed 真实结果；已核验报告数据不含账号密码、Token、验证码等敏感信息）。
 
 ### 报告预览
 
