@@ -6,7 +6,7 @@
   3) POST /login {username, password, code, uuid} -> {code:200, token}
 
 本模块从 Redis 读取真实验证码答案（而非 OCR 猜测），保证登录稳定可重复。
-Token 不硬编码；账号密码来自配置文件。
+Token 不硬编码；账号密码由根目录 config.py 从环境变量读取。
 """
 import json
 

@@ -22,8 +22,8 @@
 ### Token 获取方式（关键设计）
 若依默认验证码为**算术型**（如 `0+5=?`），OCR 实测极不稳定（0/20 成功），无法支撑可重复执行。
 本项目采用**从后端 Redis 读取真实验证码答案**的方式登录：稳定、不修改源码/数据库/业务数据，
-Token 不硬编码，账号密码与 Redis 连接信息均来自配置：优先 `config/config.yaml`（含真实凭据，**已 .gitignore 忽略、不入库**），
-缺失时回退 `config/config.example.yaml` 模板，并支持环境变量覆盖（`RUOYI_BASE_URL` / `RUOYI_USERNAME` / `RUOYI_PASSWORD` / `RUOYI_REDIS_*` 等）。
+Token 不硬编码。全部环境配置集中在根目录 `config.py`：Base URL / 超时 / Redis 提供本地开发默认值，
+**登录账号密码只从环境变量 `RUOYI_USERNAME` / `RUOYI_PASSWORD` 读取，明文凭证不进代码库**。
 
 ---
 
@@ -31,16 +31,13 @@ Token 不硬编码，账号密码与 Redis 连接信息均来自配置：优先 
 
 ```
 ruoyi/
-├── config/
-│   ├── config.yaml        # base_url、账号、Redis、超时等真实环境配置（含凭据，已 gitignore，不入库）
-│   ├── config.example.yaml# 不含真实密码的配置模板（入库，供克隆后复制使用）
-│   └── settings.py        # 配置加载：config.yaml → example 回退 → 环境变量覆盖
+├── config.py            # 唯一配置入口：base_url/超时/Redis 默认值 + 环境变量读取账号密码（无明文凭证，可安全入库）
 ├── core/
 │   ├── client.py         # RuoYiClient（requests.Session 复用）+ 响应解析 + 断言辅助
 │   └── auth.py           # TokenProvider：Redis 读验证码 → 登录 → Token
 ├── apis/                 # 各模块接口封装（user/role/menu/dept/post/dict/notice）
 ├── utils/tree.py         # 部门/菜单树形结构遍历与查找
-├── conftest.py           # Token fixture、接口对象、数据工厂（建-用-清）、Allure 自动打标
+├── conftest.py           # Token fixture、接口对象、数据工厂（建-用-清）、严格清理校验
 ├── testcases/            # 第一批 45 条 + 登录专项 4 条 + 第二批 14 条缺陷回归用例
 ├── allure-results/       # pytest 运行自动产出的 Allure 结果数据（不入库）
 ├── allure-report/        # allure generate 渲染出的静态 HTML 报告（不入库）
@@ -68,22 +65,29 @@ ruoyi/
 # 1. 安装依赖
 pip install -r requirements.txt
 
-# 2. 运行全部用例（45 常规 + 4 登录 通过，14 已知缺陷 xfail）
+# 2. 设置登录凭证（必需，仅环境变量，不写入代码）
+# PowerShell：
+$env:RUOYI_USERNAME = "admin"
+$env:RUOYI_PASSWORD = "admin123"
+# Linux/macOS： export RUOYI_USERNAME=admin RUOYI_PASSWORD=admin123
+
+# 3. 运行全部用例（45 常规 + 4 登录 通过，14 已知缺陷 xfail）
 #    pytest.ini 已配置 --alluredir，运行时自动生成 allure-results/
 python -m pytest
 
-# 3. 运行单个模块 / 登录专项 / 仅第二批回归
+# 4. 运行单个模块 / 登录专项 / 仅第二批回归
 python -m pytest testcases/test_user.py -v
 python -m pytest testcases/test_login.py -v
 python -m pytest testcases/test_defect_regression.py -v
 
-# 4. 生成并查看 Allure 报告（需 allure 命令行）
+# 5. 生成并查看 Allure 报告（需 allure 命令行）
 allure generate allure-results -o allure-report --clean
 allure open allure-report
 #   或直接： allure serve allure-results
 ```
 
 > 前置条件：若依后端（8080）、前端（dev-api 代理）与 Redis（localhost:6379/db0）均已启动。
+> 换环境执行可用环境变量覆盖非敏感项：`RUOYI_BASE_URL` / `RUOYI_TIMEOUT` / `RUOYI_REDIS_HOST` 等（见 `config.py`）。
 > 若环境已关闭验证码（`captchaEnabled=false`），`TokenProvider` 会自动降级为免验证码登录。
 
 ---

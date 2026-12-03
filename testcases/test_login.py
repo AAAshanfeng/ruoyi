@@ -6,7 +6,7 @@
   - 本文件验证“登录”这一业务功能本身：正确凭证登录成功、错误密码/错误验证码被拒绝。
 
 约束：验证码 code 与 uuid 均【动态】获取（验证码答案从后端 Redis 读取），
-不硬编码验证码或 Token；账号密码来自 CONFIG（config.yaml / 环境变量）。
+不硬编码验证码或 Token；账号密码来自环境变量（见根目录 config.py）。
 """
 import json
 
@@ -14,7 +14,7 @@ import pytest
 import redis
 import requests
 
-from config.settings import CONFIG
+from config import CONFIG
 
 
 class LoginClient:

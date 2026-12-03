@@ -1,5 +1,4 @@
 requests==2.34.2
 pytest==9.0.2
-PyYAML==6.0.2
 redis==8.2.0
 allure-pytest==2.16.2

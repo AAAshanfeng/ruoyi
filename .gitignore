@@ -5,6 +5,6 @@ __pycache__/
 allure-results/
 allure-report/
 
-# 真实环境配置含账号密码，禁止入库；仅提交 config.example.yaml 模板
-config/config.yaml
+# 登录凭证只通过环境变量 RUOYI_USERNAME / RUOYI_PASSWORD 提供（见 config.py），不写入代码库；
+# 若本地维护含明文凭证的环境变量脚本，请命名为 .env 并保留在此忽略规则中
 .env
