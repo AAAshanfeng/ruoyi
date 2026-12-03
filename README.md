@@ -3,7 +3,8 @@
 基于 **Python + Requests + Pytest** 的若依（RuoYi）后台接口自动化项目：
 
 - **第一批 45 条**常规接口用例（登录与用户 8、角色 11、菜单 5、部门 5、岗位 4、字典 7、公告 5），全部断言修复前的正常业务预期并**通过**。
-- **第二批 14 条**缺陷回归用例，按**修复后的正确预期**断言，用 `xfail(strict=True)` 标记当前已知缺陷。
+- **登录专项 4 条**（`test_login.py`）：正确登录 / 错误密码 / 错误验证码 / 验证码为空，动态取码、不硬编码。
+- **第二批 14 条**缺陷回归用例，按**修复后的正确预期**断言（既校验接口拒绝、也回查数据未被错误新增/修改），用 `xfail(strict=True)` 标记当前已知缺陷。
 
 用例编号、测试场景与预期结果均严格保留原始用例语义；报告已接入 **Allure**。
 
@@ -21,7 +22,8 @@
 ### Token 获取方式（关键设计）
 若依默认验证码为**算术型**（如 `0+5=?`），OCR 实测极不稳定（0/20 成功），无法支撑可重复执行。
 本项目采用**从后端 Redis 读取真实验证码答案**的方式登录：稳定、不修改源码/数据库/业务数据，
-Token 不硬编码，账号密码与 Redis 连接信息均来自 `config/config.yaml`。
+Token 不硬编码，账号密码与 Redis 连接信息均来自配置：优先 `config/config.yaml`（含真实凭据，**已 .gitignore 忽略、不入库**），
+缺失时回退 `config/config.example.yaml` 模板，并支持环境变量覆盖（`RUOYI_BASE_URL` / `RUOYI_USERNAME` / `RUOYI_PASSWORD` / `RUOYI_REDIS_*` 等）。
 
 ---
 
@@ -30,17 +32,18 @@ Token 不硬编码，账号密码与 Redis 连接信息均来自 `config/config.
 ```
 ruoyi/
 ├── config/
-│   ├── config.yaml       # base_url、账号、Redis、超时等环境配置（不硬编码）
-│   └── settings.py       # 配置加载
+│   ├── config.yaml        # base_url、账号、Redis、超时等真实环境配置（含凭据，已 gitignore，不入库）
+│   ├── config.example.yaml# 不含真实密码的配置模板（入库，供克隆后复制使用）
+│   └── settings.py        # 配置加载：config.yaml → example 回退 → 环境变量覆盖
 ├── core/
-│   ├── client.py         # RuoYiClient 统一请求 + 响应解析 + 断言辅助
+│   ├── client.py         # RuoYiClient（requests.Session 复用）+ 响应解析 + 断言辅助
 │   └── auth.py           # TokenProvider：Redis 读验证码 → 登录 → Token
 ├── apis/                 # 各模块接口封装（user/role/menu/dept/post/dict/notice）
 ├── utils/tree.py         # 部门/菜单树形结构遍历与查找
 ├── conftest.py           # Token fixture、接口对象、数据工厂（建-用-清）、Allure 自动打标
-├── testcases/            # 第一批 45 条 + 第二批 14 条缺陷回归用例
-├── allure-results/       # pytest 运行自动产出的 Allure 结果数据
-├── allure-report/        # allure generate 渲染出的静态 HTML 报告
+├── testcases/            # 第一批 45 条 + 登录专项 4 条 + 第二批 14 条缺陷回归用例
+├── allure-results/       # pytest 运行自动产出的 Allure 结果数据（不入库）
+├── allure-report/        # allure generate 渲染出的静态 HTML 报告（不入库）
 ├── pytest.ini
 └── requirements.txt
 ```
@@ -52,6 +55,8 @@ ruoyi/
 - 新增/修改/删除类用例**运行时自造独立数据**（命名带唯一时间戳后缀 `auto_*`），
   使用生成的真实 ID 操作，**不依赖**用例表中手动遗留的固定 ID。
 - 每条用例结束由 fixture `cleanup` / `make_*` 自动删除本次创建的数据；树形数据按“先子后父”逆序清理。
+- **清理不再静默吞异常**：`_exec_cleanup` 按登记顺序逆序执行并校验删除接口业务 `code`；删除失败且复查发现数据仍存在时抛出 `RuntimeError` 明确报告残留（若记录已被用例正文删除则视为无需清理，不算失败）。
+- **数据查找均按唯一字段精确匹配**（userName/roleName/postCode/noticeTitle/dictType 及菜单/部门名称）：因若依列表查询为 LIKE 模糊匹配，避免误命中同名子串记录。
 - 字典数据依赖自造的独立字典类型；角色分配用户依赖自造的独立角色与用户。
 - 执行后环境中不残留 `auto_*` 数据（已实测校验）。
 
@@ -63,12 +68,13 @@ ruoyi/
 # 1. 安装依赖
 pip install -r requirements.txt
 
-# 2. 运行全部用例（45 通过 + 14 已知缺陷 xfail）
+# 2. 运行全部用例（45 常规 + 4 登录 通过，14 已知缺陷 xfail）
 #    pytest.ini 已配置 --alluredir，运行时自动生成 allure-results/
 python -m pytest
 
-# 3. 运行单个模块 / 仅第二批回归
+# 3. 运行单个模块 / 登录专项 / 仅第二批回归
 python -m pytest testcases/test_user.py -v
+python -m pytest testcases/test_login.py -v
 python -m pytest testcases/test_defect_regression.py -v
 
 # 4. 生成并查看 Allure 报告（需 allure 命令行）
@@ -84,10 +90,10 @@ allure open allure-report
 
 ## 五、执行结果
 
-全量 59 条用例**真实运行**结果（非虚构）：
+全量 63 条用例**真实运行**结果（非虚构）：
 
 ```
-45 passed, 14 xfailed in 485.23s (0:08:05)
+49 passed, 14 xfailed in 522.92s (0:08:42)
 ```
 
 | 批次 | 模块 | 用例数 | 结果 |
@@ -99,9 +105,10 @@ allure open allure-report
 | 第一批 | 岗位管理 | 4 | 通过 |
 | 第一批 | 字典管理 | 7 | 通过 |
 | 第一批 | 通知公告 | 5 | 通过 |
+| 登录专项 | 登录接口 | 4 | 通过（正确登录/错密码/错验证码/验证码为空） |
 | 第二批 | 缺陷回归 | 14 | xfail（已知缺陷，均按修复后正确预期断言） |
 
-Allure 报告统计：`failed:0, broken:0, passed:45, skipped(已知缺陷):14, total:59`。
+Allure 报告统计：`failed:0, broken:0, passed:49, skipped(已知缺陷):14, total:63`。
 
 ---
 
@@ -113,8 +120,8 @@ Allure 报告统计：`failed:0, broken:0, passed:45, skipped(已知缺陷):14, 
 
 原则（遵守需求，不固化错误行为）：
 
-- 断言写的是**修复后的正确预期**（如返回 `code=500` 且提示为业务文案而非暴露 Java/SQL 异常），
-  **不是**当前的错误行为（如 `code=200` 保存成功）。
+- 断言写的是**修复后的正确预期**：不仅校验接口返回 `code=500` 且提示为业务文案（而非暴露 Java/SQL 异常），
+  还**回查数据未被错误新增/修改**（如角色非法状态、负数排序、菜单/部门上级不存在、部门循环层级、岗位负数排序、公告非法类型均补充了“确认未落库/状态未变”的回查断言）。
 - 用 `@pytest.mark.xfail(strict=True, reason="已知缺陷...")` 标记：缺陷未修复时判为 `xfail`（符合预期）；
   **一旦开发修复，用例会变为 `xpass`，strict 模式下报失败**，提醒维护者将其转正为常规通过用例。
 - 断言刻意区分“校验被正确拒绝”与“偶然冲突导致的 500”（如手机号唯一性冲突、用户名“已存在”），

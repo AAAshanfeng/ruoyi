@@ -9,8 +9,10 @@ from core.client import assert_ok, assert_unauthorized
 
 
 def _find_user_id(user_api, name):
-    rows = user_api.list(params={"pageNum": 1, "pageSize": 10, "userName": name}).get("rows", [])
-    return rows[0]["userId"] if rows else None
+    rows = user_api.list(params={"pageNum": 1, "pageSize": 50, "userName": name}).get("rows", [])
+    # 若依 userName 查询为 LIKE 模糊匹配，必须按字段精确过滤，避免误命中其他记录
+    exact = [r for r in rows if r.get("userName") == name]
+    return exact[0]["userId"] if exact else None
 
 
 # USER-LIST-001 正常查询用户列表
@@ -39,8 +41,7 @@ def test_USER_LIST_auth_fail(user_api, headers, case_id):
     res = user_api.c.get("/system/user/list",
                          params={"pageNum": 1, "pageSize": 10},
                          headers=headers, with_token=False)
-    assert_unauthorized(res)
-    assert "/system/user/list" in res["msg"]
+    assert_unauthorized(res, path_contains="/system/user/list")
 
 
 # USER-LIST-006 按用户名查询用户

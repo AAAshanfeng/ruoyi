@@ -6,8 +6,10 @@ from core.client import assert_ok
 
 
 def _find_notice(notice_api, title):
-    rows = notice_api.list(params={"pageNum": 1, "pageSize": 10, "noticeTitle": title}).get("rows", [])
-    return rows[0] if rows else None
+    rows = notice_api.list(params={"pageNum": 1, "pageSize": 50, "noticeTitle": title}).get("rows", [])
+    # noticeTitle 查询为 LIKE 模糊匹配，按字段精确过滤，避免误命中其他记录
+    exact = [r for r in rows if r.get("noticeTitle") == title]
+    return exact[0] if exact else None
 
 
 # NOTICE-LIST-001 正常查询公告列表

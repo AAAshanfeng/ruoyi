@@ -6,14 +6,17 @@ from core.client import assert_ok
 
 
 def _find_type(dict_api, dtype):
-    rows = dict_api.type_list(params={"pageNum": 1, "pageSize": 10, "dictType": dtype}).get("rows", [])
-    return rows[0] if rows else None
+    rows = dict_api.type_list(params={"pageNum": 1, "pageSize": 50, "dictType": dtype}).get("rows", [])
+    # dictType 查询为 LIKE 模糊匹配，按字段精确过滤，避免误命中其他记录
+    exact = [r for r in rows if r.get("dictType") == dtype]
+    return exact[0] if exact else None
 
 
 def _find_data(dict_api, dtype, dvalue):
     rows = dict_api.data_list(params={"pageNum": 1, "pageSize": 50, "dictType": dtype}).get("rows", [])
     for r in rows:
-        if str(r.get("dictValue")) == str(dvalue):
+        # dictType 也为 LIKE 匹配，需同时精确匹配类型与值
+        if r.get("dictType") == dtype and str(r.get("dictValue")) == str(dvalue):
             return r
     return None
 

@@ -21,8 +21,10 @@ def _leaf_menu_ids(menu_api, n=2):
 
 
 def _find_role_id(role_api, name):
-    rows = role_api.list(params={"pageNum": 1, "pageSize": 10, "roleName": name}).get("rows", [])
-    return rows[0]["roleId"] if rows else None
+    rows = role_api.list(params={"pageNum": 1, "pageSize": 50, "roleName": name}).get("rows", [])
+    # roleName 查询为 LIKE 模糊匹配，必须按字段精确过滤，避免误命中其他记录
+    exact = [r for r in rows if r.get("roleName") == name]
+    return exact[0]["roleId"] if exact else None
 
 
 # ROLE-LIST-001 正常查询角色列表
@@ -121,11 +123,21 @@ def test_ROLE_DEL_002(role_api, make_role):
 
 
 # ROLE-ASGN-001 正常查询已分配用户
-def test_ROLE_ASGN_001(role_api, make_role):
-    """正常查询已分配用户：返回该角色已分配用户列表。"""
+def test_ROLE_ASGN_001(role_api, make_role, make_user):
+    """正常查询已分配用户：先完成角色-用户分配，再查询已分配列表须包含该指定用户。
+
+    真正验证业务关系（分配后确实关联），而非仅校验响应字段的数据类型。
+    """
     rid = make_role()["roleId"]
-    res = assert_ok(role_api.allocated_list(params={"pageNum": 1, "pageSize": 10, "roleId": rid}))
+    u = make_user()
+    # 前置：把用户分配给该角色，制造“已分配用户”数据
+    assert_ok(role_api.select_all(rid, str(u["userId"])))
+    res = assert_ok(role_api.allocated_list(params={"pageNum": 1, "pageSize": 50, "roleId": rid}))
     assert isinstance(res["rows"], list) and isinstance(res["total"], int)
+    # 断言查询结果真正包含指定用户，且该用户关联到当前角色
+    matched = [r for r in res["rows"] if r.get("userName") == u["userName"]]
+    assert matched, f"已分配用户列表未包含指定用户 {u['userName']}：{[r.get('userName') for r in res['rows']]}"
+    assert matched[0].get("userId") == u["userId"], f"用户名匹配但 userId 不一致: {matched[0]}"
 
 
 # ROLE-ASGN-003 正常分配用户

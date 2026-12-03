@@ -6,8 +6,10 @@ from core.client import assert_ok
 
 
 def _find_post(post_api, code):
-    rows = post_api.list(params={"pageNum": 1, "pageSize": 10, "postCode": code}).get("rows", [])
-    return rows[0] if rows else None
+    rows = post_api.list(params={"pageNum": 1, "pageSize": 50, "postCode": code}).get("rows", [])
+    # postCode 查询为 LIKE 模糊匹配，按字段精确过滤，避免误命中其他记录
+    exact = [r for r in rows if r.get("postCode") == code]
+    return exact[0] if exact else None
 
 
 # POST-LIST-001 正常查询岗位列表

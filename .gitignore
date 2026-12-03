@@ -4,3 +4,7 @@ __pycache__/
 .pytest_cache/
 allure-results/
 allure-report/
+
+# 真实环境配置含账号密码，禁止入库；仅提交 config.example.yaml 模板
+config/config.yaml
+.env

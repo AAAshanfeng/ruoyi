@@ -34,8 +34,11 @@ class RoleApi:
         return self.c.get(f"{self.PATH}/authUser/allocatedList", params=params, **kw)
 
     def select_all(self, role_id, user_ids, **kw):
-        return self.c.put(f"{self.PATH}/authUser/selectAll",
-                          params={"roleId": role_id, "userIds": user_ids}, **kw)
+        return self.c.put(
+            f"{self.PATH}/authUser/selectAll",
+            params={"roleId": role_id, "userIds": user_ids},
+            **kw
+        )
 
     def cancel(self, payload, **kw):
         return self.c.put(f"{self.PATH}/authUser/cancel", json=payload, **kw)
