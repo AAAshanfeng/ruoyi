@@ -1,0 +1,79 @@
+# 手动触发：执行全部 Pytest 接口用例 → 生成 Allure 报告 → 部署到 GitHub Pages
+#
+# ⚠️ 运行前提（务必先阅读，否则用例连不上被测系统会失败）：
+#   本项目的用例需要「能访问到的若依后端 + Redis」。GitHub 托管 runner（ubuntu-latest）
+#   的 localhost 指向 runner 自身，访问不到你本机的若依环境。请二选一：
+#     A. 使用 Self-hosted runner：把 runner 装在与若依/Redis 同一内网的机器上，
+#        并将下方 runs-on 改为 [self-hosted]（此时可沿用默认 http://localhost/dev-api）。
+#     B. 使用 GitHub 托管 runner：先把一个可公网访问的 RuoYi 环境信息通过 Secrets 传入：
+#        RUOYI_BASE_URL（如 https://your-ruoyi-host）、RUOYI_REDIS_HOST/PORT，
+#        以及登录凭证 RUOYI_USERNAME / RUOYI_PASSWORD。
+#
+#   仓库未内置任何真实凭据；账号密码、Redis 地址均由 GitHub Secrets 注入。
+name: Run API Tests & Publish Allure Report
+
+on:
+  workflow_dispatch: {}   # 仅在 Actions 页面手动触发
+
+permissions:
+  contents: read
+  pages: write            # 部署 GitHub Pages 所需
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  test-and-report:
+    # 方案 A 时改为：runs-on: [self-hosted]
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node (for Allure CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Install Allure CLI
+        run: npm install -g allure-commandline
+
+      - name: Run pytest (Allure results -> ./allure-results)
+        env:
+          RUOYI_USERNAME: ${{ secrets.RUOYI_USERNAME }}
+          RUOYI_PASSWORD: ${{ secrets.RUOYI_PASSWORD }}
+          RUOYI_BASE_URL: ${{ secrets.RUOYI_BASE_URL }}
+          RUOYI_REDIS_HOST: ${{ secrets.RUOYI_REDIS_HOST }}
+          RUOYI_REDIS_PORT: ${{ secrets.RUOYI_REDIS_PORT }}
+          RUOYI_REDIS_DB: ${{ secrets.RUOYI_REDIS_DB }}
+          RUOYI_REDIS_PASSWORD: ${{ secrets.RUOYI_REDIS_PASSWORD }}
+        # continue-on-error：即使有 FAIL/XPASS 也继续生成报告，真实结果保留在报告中
+        continue-on-error: true
+        run: python -m pytest
+
+      - name: Generate Allure HTML report
+        run: allure generate allure-results -o site --clean
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

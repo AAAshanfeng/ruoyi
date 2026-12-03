@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 allure-results/
 allure-report/
+site/
 
 # 登录凭证只通过环境变量 RUOYI_USERNAME / RUOYI_PASSWORD 提供（见 config.py），不写入代码库；
 # 若本地维护含明文凭证的环境变量脚本，请命名为 .env 并保留在此忽略规则中

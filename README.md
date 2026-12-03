@@ -11,7 +11,9 @@
   <img alt="Allure" src="https://img.shields.io/badge/report-Allure-00a8a8">
 </p>
 
-> 📊 测试报告：本地 `allure-report/`（`allure open allure-report` 查看）；结果数据见第八节。
+> 📊 **测试报告**：本地 `allure-report/`（`allure open allure-report`）　|　在线：首次成功运行 workflow 后为 <https://aaashanfeng.github.io/ruoyi/>
+>
+> 📋 **测试用例**：完整用例见 [`若依用例.xlsx`](./若依用例.xlsx)　|　代表性用例在线浏览见 [`docs/test-cases.md`](./docs/test-cases.md)
 
 ---
 
@@ -22,6 +24,7 @@
 - **被测系统**：`http://localhost/dev-api`（本地 nginx 代理 → 若依后端 8080），未改动任何后端源码与数据库。
 - **测试目标**：验证用户/角色/菜单/部门/岗位/字典/公告等核心后台模块的接口契约与业务规则；对执行中发现的后端校验缺失类缺陷建立可持续运行的回归用例集。
 - **用例规模**：**63 条** —— 第一批常规用例 45 条（全部通过）+ 登录专项 4 条 + 第二批缺陷回归 14 条（`xfail(strict=True)` 钉住）。用例编号、场景、预期严格对应《若依用例.xlsx》。
+- **用例文档**：Excel《若依用例.xlsx》为**完整用例库**（登录验证/用户/角色/菜单/部门/岗位/字典/公告多个 Sheet）；[`docs/test-cases.md`](./docs/test-cases.md) 为按模块挑选的**代表性用例在线展示**（含正常/异常/缺陷回归）。
 - **关键设计**：响应断言基于业务 `code` 而非 HTTP 状态码；验证码答案从后端 Redis 直读实现全自动登录；测试数据运行时自造、结束精确清理、环境零残留。
 
 ---
@@ -55,6 +58,8 @@
 | 缺陷回归 | `test_defect_regression.py` | 14 | 后端校验缺失类缺陷，按修复后正确预期断言（见第九节） |
 | **合计** | | **63** | 常规 45 + 登录 4 + 缺陷回归 14 |
 
+> 按模块挑选的代表性用例（含请求方法/参数/预期）见 [`docs/test-cases.md`](./docs/test-cases.md)；完整用例以 [`若依用例.xlsx`](./若依用例.xlsx) 为准。
+
 ---
 
 ## 四、目录结构
@@ -69,9 +74,11 @@
 ├── utils/tree.py             # 树形遍历查找：walk / find_by / exists（部门树、菜单兼容）
 ├── conftest.py               # fixture：Token、接口对象、suffix、cleanup、8 个数据工厂、严格清理
 ├── testcases/                # 63 条用例（按业务模块拆分，见第三节）
+├── docs/test-cases.md        # 代表性接口用例在线展示（源自 Excel）
+├── .github/workflows/        # GitHub Actions：手动触发跑用例 + 部署 Allure 报告到 Pages
 ├── allure-results/           # pytest 运行产物（不入库）
 ├── allure-report/            # Allure HTML 报告（不入库）
-├── 若依用例.xlsx             # 原始用例输入
+├── 若依用例.xlsx             # 完整用例库（原始输入）
 ├── 自动化用例.txt            # 用例设计与执行备注
 ├── 缺陷记录.md               # 14 条缺陷逐条实测记录
 ├── pytest.ini                # testpaths / -v / --alluredir / --clean-alluredir
@@ -160,7 +167,7 @@ python -m pytest testcases/test_defect_regression.py    # 仅缺陷回归
 最近一次全量执行（本机实测记录）：
 
 ```text
-================= 49 passed, 14 xfailed in 521.43s (0:08:41) ==================
+================= 49 passed, 14 xfailed in 523.24s (0:08:43) ==================
 ```
 
 | 结果 | 数量 | 说明 |
@@ -173,16 +180,28 @@ python -m pytest testcases/test_defect_regression.py    # 仅缺陷回归
 
 ### 报告查看
 
+本地（始终可用，不受 CI 配置影响）：
+
 ```bash
 pytest                                              # 自动生成 ./allure-results
 allure generate allure-results -o allure-report --clean
 allure open allure-report                           # 或： allure serve allure-results
 ```
 
-> 报告截图（预留，后续补充至 `docs/screenshots/`）：
->
-> ![Allure 总览](./docs/screenshots/allure_overview.png)
-> ![用例详情](./docs/screenshots/allure_case_detail.png)
+在线（GitHub Pages，由 Actions 自动发布）：
+
+1. 仓库 **Settings → Pages → Build and deployment → Source 选 `GitHub Actions`**；
+2. 按 `.github/workflows/allure-report.yml` 顶部注释准备环境：配置 Secrets（`RUOYI_USERNAME` / `RUOYI_PASSWORD`，及可选 `RUOYI_BASE_URL` / Redis 地址），并使用 **self-hosted runner**（能访问本地若依）或公网可达的被测环境；
+3. 在 **Actions → Run API Tests & Publish Allure Report → Run workflow** 手动触发；
+4. 成功后访问 <https://aaashanfeng.github.io/ruoyi/>（报告保留 passed / failed / xfailed 真实结果；已核验报告数据不含账号密码、Token、验证码等敏感信息）。
+
+### 报告预览
+
+> 以下截图基于最新一次全量执行结果（63 条用例：**49 passed / 14 xfailed**，总时长约 8m 34s）。
+
+![Allure 报告总览](./docs/screenshots/allure_overview.png)
+
+![用例详情：USER-LIST-004 无效 Token](./docs/screenshots/allure_case_detail.png)
 
 ---
 
